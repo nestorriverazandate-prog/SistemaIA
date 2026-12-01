@@ -137,13 +137,13 @@
     border-bottom: 1px solid #e9e4d8;
     transition: margin-left .25s ease;
   }
-  .izq { display: flex; align-items: center; gap: 18px; min-width: 0; flex: 1; }
-  .mig { display: flex; align-items: baseline; gap: 7px; white-space: nowrap; }
-  .mig .area { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #8a7a4e; }
-  .mig .sep { color: #c9c2b0; }
-  .mig b { font-size: 15px; color: #0d3a5c; }
+  .izq { display: flex; align-items: center; gap: 18px; min-width: 0; flex: 1; overflow: hidden; }
+  .mig { display: flex; align-items: baseline; gap: 7px; white-space: nowrap; min-width: 0; overflow: hidden; }
+  .mig .area { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #8a7a4e; flex-shrink: 0; }
+  .mig .sep { color: #c9c2b0; flex-shrink: 0; }
+  .mig b { font-size: 15px; color: #0d3a5c; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .mut { padding: 10px 12px; font-size: 12px; color: #8a94a0; margin: 0; }
-  .der { display: flex; align-items: center; gap: 10px; }
+  .der { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
   .reloj { font-size: 12px; color: #6b7a89; white-space: nowrap; }
   .icono-btn {
     position: relative; width: 38px; height: 38px; border-radius: 10px;
