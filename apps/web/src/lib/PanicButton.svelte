@@ -1,9 +1,11 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
   import { api, getToken } from '$lib/api';
+  import Icon from '$lib/Icon.svelte';
 
   let visible = $state(false);
   let fase = $state('idle'); // idle | confirmar | activa | enviando | error
+  let abierto = $state(false); // panel modal abierto
   let silenciosa = $state(false);
   let emergencia = $state(null);
   let paciente = $state(null);
@@ -14,7 +16,6 @@
   let me = $state(null);
   let estadoEmergencia = $state('activa');
   let empleadoConfirmo = $state(false);
-  let minimizado = $state(false);
   let pollEmergencia = null;
 
   function posActual() {
@@ -56,7 +57,7 @@
       fase = 'activa';
       estadoEmergencia = 'activa';
       empleadoConfirmo = false;
-      minimizado = false;
+      abierto = true;
       iniciarSeguimientoGps();
       iniciarPollingEstado();
     } catch (e) {
@@ -93,7 +94,7 @@
     } catch {}
     detenerGps();
     if (pollEmergencia) { clearInterval(pollEmergencia); pollEmergencia = null; }
-    fase = 'idle'; emergencia = null; paciente = null; motivo = ''; estadoEmergencia = 'activa'; empleadoConfirmo = false; minimizado = false;
+    fase = 'idle'; emergencia = null; paciente = null; motivo = ''; estadoEmergencia = 'activa'; empleadoConfirmo = false; abierto = false;
   }
 
   function detenerGps() {
@@ -117,19 +118,17 @@
         const d = await api.raw('/api/emergencias');
         const actual = (d.emergencias || []).find((e) => e.id === emergencia.id);
         if (!actual) {
-          // la emergencia fue eliminada por el directivo
           detenerGps();
           if (pollEmergencia) { clearInterval(pollEmergencia); pollEmergencia = null; }
-          fase = 'idle'; emergencia = null; paciente = null; estadoEmergencia = 'activa'; empleadoConfirmo = false; minimizado = false;
+          fase = 'idle'; emergencia = null; paciente = null; estadoEmergencia = 'activa'; empleadoConfirmo = false; abierto = false;
           return;
         }
         estadoEmergencia = actual.estado;
         empleadoConfirmo = !!actual.empleado_confirmo_at;
-        if (['confirmada', 'en_gestion', 'atendida'].includes(actual.estado)) minimizado = true;
         if (!['activa', 'confirmada', 'en_gestion', 'atendida'].includes(actual.estado)) {
           detenerGps();
           if (pollEmergencia) { clearInterval(pollEmergencia); pollEmergencia = null; }
-          setTimeout(() => { fase = 'idle'; emergencia = null; paciente = null; estadoEmergencia = 'activa'; }, 4000);
+          setTimeout(() => { fase = 'idle'; emergencia = null; paciente = null; estadoEmergencia = 'activa'; abierto = false; }, 4000);
         }
       } catch {}
     }, 8000);
@@ -157,11 +156,20 @@
       empleadoConfirmo = !!activa.empleado_confirmo_at;
       paciente = activa.pacientes || null;
       fase = 'activa';
-      minimizado = ['confirmada', 'en_gestion', 'atendida'].includes(activa.estado);
       iniciarSeguimientoGps();
       iniciarPollingEstado();
     } catch {}
   }
+
+  function alTocarIcono() {
+    if (fase === 'idle' || fase === 'error') { fase = 'confirmar'; error = ''; abierto = true; }
+    else abierto = !abierto;
+  }
+  const claseIcono = $derived(
+    fase === 'activa'
+      ? estadoEmergencia === 'atendida' ? 'atendida' : 'activa'
+      : ''
+  );
 
   onMount(async () => {
     visible = !!getToken() && !window.location.pathname.startsWith('/chat-emergencia');
@@ -173,36 +181,34 @@
 </script>
 
 {#if visible}
-<div class="panic-fab">
-  {#if fase === 'idle' || fase === 'error'}
-    <button class="btn-panic" onclick={() => { fase = 'confirmar'; error = ''; }}>
-       BOTÓN DE PÁNICO
-    </button>
-    {#if fase === 'error'}<span class="err">{error}</span>{/if}
-  {:else if fase === 'confirmar'}
-    <div class="panel">
-      <strong>¿Activar emergencia?</strong>
+<button
+  class="panic-btn {claseIcono}"
+  onclick={alTocarIcono}
+  title="Botón de pánico"
+  aria-label="Botón de pánico"
+>
+  <Icon name="siren" size={17} />
+  {#if fase === 'activa'}<span class="badge"></span>{/if}
+</button>
+
+{#if abierto && fase !== 'idle'}
+  <div class="overlay" onclick={() => { if (fase === 'confirmar') { fase = 'idle'; } abierto = false; }} role="button" tabindex="-1" aria-label="Cerrar"></div>
+  <div class="modal">
+    {#if fase === 'confirmar' || fase === 'error'}
+      <div class="m-head"><Icon name="siren" size={20} /><b>¿Activar emergencia?</b></div>
       <p class="sub">Se alertará al directivo con tu ubicación{paciente ? ' y paciente' : ''}.</p>
       <label class="sil"><input type="checkbox" bind:checked={silenciosa} /> Modo silencioso</label>
+      {#if error}<p class="err">{error}</p>{/if}
       <div class="acciones">
         <button class="btn-rojo" onclick={activar}>ACTIVAR AHORA</button>
-        <button class="btn-gris" onclick={() => (fase = 'idle')}>Cancelar</button>
+        <button class="btn-gris" onclick={() => { fase = 'idle'; abierto = false; }}>Cancelar</button>
       </div>
       <p class="nota911">En peligro inmediato llama al <b>911</b>. Esto no sustituye la emergencia nacional.</p>
-    </div>
-  {:else if fase === 'enviando'}
-    <div class="panel enviando">Enviando alerta…</div>
-  {:else if fase === 'activa' && minimizado}
-    <button class="btn-min" onclick={() => (minimizado = false)} title="Tocar para ver el estado">
-      {#if estadoEmergencia === 'en_gestion'}{:else if estadoEmergencia === 'atendida'}{:else}{/if}
-      EMERGENCIA ATENDIDA
-    </button>
-    {#if emergencia?.id}
-      <a class="btn-min-chat" href="/chat-emergencia?e={emergencia.id}"> Chat</a>
-    {/if}
-  {:else if fase === 'activa'}
-    <div class="panel activa">
-      <strong> EMERGENCIA ACTIVA</strong>
+    {:else if fase === 'enviando'}
+      <div class="m-head"><Icon name="siren" size={20} /><b>Enviando alerta…</b></div>
+      <p class="sub">Localizando tu posición y notificando al directivo.</p>
+    {:else if fase === 'activa'}
+      <div class="m-head"><Icon name="siren" size={20} /><b class="rojo"> EMERGENCIA ACTIVA</b></div>
       <p class="sub estado-linea">{ETIQUETAS[estadoEmergencia] || ' ALERTA ACTIVADA'}</p>
       {#if ['confirmada','en_gestion'].includes(estadoEmergencia) && !empleadoConfirmo}
         <div class="aviso-enterado">
@@ -219,84 +225,70 @@
       <div class="acciones">
         <a class="btn-llamar" href="tel:911">Llamar 911</a>
         {#if emergencia?.id}<a class="btn-chatlink" href="/chat-emergencia?e={emergencia.id}"> Chat de emergencia</a>{/if}
-        {#if ['confirmada','en_gestion','atendida'].includes(estadoEmergencia)}
-          <button class="btn-gris" onclick={() => (minimizado = true)}> Minimizar</button>
-        {/if}
         <input class="motivo" placeholder="Motivo (si es falsa alarma)" bind:value={motivo} />
         <button class="btn-gris" onclick={cancelar}>Cancelar emergencia</button>
+        <button class="btn-gris" onclick={() => (abierto = false)}>Cerrar</button>
       </div>
-    </div>
-  {/if}
-</div>
+    {/if}
+  </div>
+{/if}
 {/if}
 
 <style>
-  .panic-fab {
-    position: fixed; left: 16px; bottom: 16px; z-index: 9990;
-    display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+  .panic-btn {
+    position: relative; width: 38px; height: 38px; border-radius: 10px;
+    border: 1px solid #f3c1bb; background: #fff; color: #c0392b;
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+    transition: background .15s, border-color .15s, transform .15s;
   }
-  .btn-panic {
-    background: linear-gradient(135deg, #c0392b, #e74c3c);
-    color: #fff; border: none; border-radius: 999px;
-    padding: 14px 22px; font-weight: 800; font-size: 15px; letter-spacing: .5px;
-    cursor: pointer; box-shadow: 0 4px 18px rgba(231,76,60,.55);
-    animation: pulso 1.6s infinite;
+  .panic-btn:hover { background: #fdecea; border-color: #e74c3c; transform: scale(1.05); }
+  .panic-btn.activa { background: #c0392b; border-color: #c0392b; color: #fff; animation: pulsoIcono 1.6s infinite; }
+  .panic-btn.atendida { background: #16a085; border-color: #16a085; color: #fff; animation: pulsoIcono 2.4s infinite; }
+  @keyframes pulsoIcono {
+    0%,100% { box-shadow: 0 0 0 0 rgba(231,76,60,.5); }
+    50% { box-shadow: 0 0 0 6px rgba(231,76,60,0); }
   }
-  .btn-panic:hover { filter: brightness(1.08); }
-  @keyframes pulso {
-    0%,100% { box-shadow: 0 4px 18px rgba(231,76,60,.55); }
-    50% { box-shadow: 0 4px 30px rgba(231,76,60,.95); }
+  .badge {
+    position: absolute; top: -3px; right: -3px; width: 10px; height: 10px;
+    border-radius: 50%; background: #e74c3c; border: 2px solid #fff;
+    animation: pulsoBadge 1.2s infinite;
   }
-  .panel {
-    background: #fff; border: 2px solid #e74c3c; border-radius: 14px;
-    padding: 14px 16px; width: 290px; box-shadow: 0 8px 30px rgba(0,0,0,.25);
-    color: #222; font-size: 14px;
+  @keyframes pulsoBadge { 0%,100% { transform: scale(1); } 50% { transform: scale(1.25); } }
+  .overlay { position: fixed; inset: 0; background: rgba(4,24,43,.45); z-index: 95; }
+  .modal {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: min(360px, 92vw); background: #fff; border-radius: 16px; padding: 20px;
+    z-index: 100; box-shadow: 0 24px 60px rgba(0,0,0,.3); color: #222; font-size: 14px;
+    border-top: 4px solid #e74c3c;
   }
-  .panel.activa { border-color: #c0392b; background: #fff5f5; }
-  .panel.enviando { text-align: center; color: #c0392c; font-weight: 700; }
+  .m-head { display: flex; align-items: center; gap: 8px; font-size: 15px; color: #c0392b; margin-bottom: 4px; }
+  .m-head .rojo { color: #c0392b; }
   .sub { margin: 6px 0; color: #555; font-size: 13px; }
   .sil { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: 13px; cursor: pointer; }
-  .acciones { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+  .acciones { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
   .btn-rojo {
     background: #c0392b; color: #fff; border: none; border-radius: 10px;
     padding: 12px; font-weight: 800; font-size: 15px; cursor: pointer;
   }
   .btn-gris {
     background: #eee; color: #333; border: none; border-radius: 10px;
-    padding: 10px; font-weight: 600; cursor: pointer;
+    padding: 10px; font-weight: 600; cursor: pointer; font-size: 13px;
   }
   .btn-llamar {
     background: #16a085; color: #fff; text-align: center; border-radius: 10px;
-    padding: 10px; font-weight: 700; text-decoration: none;
+    padding: 10px; font-weight: 700; text-decoration: none; font-size: 13px;
   }
   .btn-chatlink {
     background: #0ea5e9; color: #fff; text-align: center; border-radius: 10px;
-    padding: 10px; font-weight: 700; text-decoration: none;
+    padding: 10px; font-weight: 700; text-decoration: none; font-size: 13px;
   }
   .motivo { padding: 8px; border: 1px solid #ccc; border-radius: 8px; font-size: 13px; }
   .nota911 { font-size: 11px; color: #888; margin-top: 8px; }
   .estado-linea { font-weight: 700; color: #c0392b; }
-  .btn-min {
-    background: linear-gradient(135deg, #16a085, #1abc9c); color: #fff; border: none;
-    border-radius: 999px; padding: 10px 16px; font-weight: 800; font-size: 13px;
-    cursor: pointer; box-shadow: 0 4px 14px rgba(22,160,133,.5); animation: pulsoV 2s infinite;
-  }
-  .btn-min-chat {
-    background: #0ea5e9; color: #fff; text-decoration: none; border-radius: 999px;
-    padding: 8px 14px; font-weight: 800; font-size: 12px; box-shadow: 0 4px 14px rgba(14,165,233,.4);
-  }
-  @keyframes pulsoV {
-    0%,100% { box-shadow: 0 4px 14px rgba(22,160,133,.5); }
-    50% { box-shadow: 0 4px 22px rgba(22,160,133,.85); }
-  }
   .aviso-enterado {
     background: #ecfdf5; border: 1px solid #16a085; border-radius: 10px;
     padding: 10px; margin: 8px 0; font-size: 13px; color: #065f46;
   }
   .aviso-enterado p { margin: 5px 0; }
   .err { color: #c0392b; font-size: 12px; font-weight: 600; }
-  @media (max-width: 600px) {
-    .panic-fab { left: 10px; bottom: 10px; }
-    .panel { width: min(290px, calc(100vw - 20px)); }
-  }
 </style>

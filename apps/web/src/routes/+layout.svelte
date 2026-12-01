@@ -1,5 +1,4 @@
 <script>
-  import PanicButton from '$lib/PanicButton.svelte';
   import Sidebar from '$lib/Sidebar.svelte';
   import Topbar from '$lib/Topbar.svelte';
   import { sesion, cargarSesion } from '$lib/sesion.svelte.js';
@@ -25,7 +24,6 @@
 <Sidebar />
 <Topbar />
 {@render children()}
-<PanicButton />
 
 <style>
   :root { --sb-w: 264px; }
@@ -38,7 +36,6 @@
     transition: padding-left .25s ease;
   }
   :global(body.con-menu) { padding-left: var(--sb-w); }
-  :global(body.con-menu .panic-fab) { left: calc(var(--sb-w) + 16px); }
 
   /* Los encabezados de página ya no saturan la barra superior:
      la navegación vive en el sidebar y la topbar ejecutiva */
@@ -51,7 +48,6 @@
 
   @media (max-width: 900px) {
     :global(body.con-menu) { padding-left: 0; }
-    :global(body.con-menu .panic-fab) { left: 16px; }
     :global(header) { flex-wrap: wrap; }
   }
 </style>

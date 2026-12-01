@@ -5,6 +5,7 @@
   import { api } from '$lib/api.js';
   import { rutaNotificacion } from '$lib/notif.js';
   import Icon from '$lib/Icon.svelte';
+  import PanicButton from '$lib/PanicButton.svelte';
   import { navParaRol, moduloActual } from '$lib/nav.js';
   import { sesion, cargarSesion } from '$lib/sesion.svelte.js';
 
@@ -78,6 +79,7 @@
   </div>
 
   <div class="der">
+    <PanicButton />
     <span class="reloj" title={fechaTxt}>{fechaTxt} · {horaTxt}</span>
 
     <div class="notif-wrap">
