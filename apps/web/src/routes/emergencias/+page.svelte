@@ -159,7 +159,10 @@
     me = await api.raw('/api/me').catch(() => null);
     esAdmin = me?.user?.perfil?.rol === 'admin' || me?.perfil?.rol === 'admin';
     map = L.map(mapEl).setView([20.67, -103.35], 12);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap', maxZoom: 19 }).addTo(map);
+    // El sidebar ajusta el layout con transición; re-calcular tamaño del mapa
+    setTimeout(() => map?.invalidateSize(), 350);
+    window.addEventListener('resize', onResize);
     await cargar();
     pollTimer = setInterval(cargar, 10000);
     es = new EventSource('/api/eventos');
@@ -170,7 +173,9 @@
       } catch {}
     };
   });
+  function onResize() { map?.invalidateSize(); }
   onDestroy(() => {
+    window.removeEventListener('resize', onResize);
     if (pollTimer) clearInterval(pollTimer);
     if (es) es.close();
     if (map) map.remove();
