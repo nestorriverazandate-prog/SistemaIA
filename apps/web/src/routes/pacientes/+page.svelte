@@ -1,8 +1,16 @@
 <script>
  import { onMount } from 'svelte';
  import { api, getToken, setToken } from '$lib/api';
+ import { env } from '$env/dynamic/public';
  import QRCode from 'qrcode';
  import FotoCamara from '$lib/FotoCamara.svelte';
+
+ // URL pública que llevará el QR: en localhost se usa producción para que
+ // el código funcione al escanearlo desde el celular
+ const APP_URL = env.PUBLIC_APP_URL
+  || (typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)
+    ? 'https://sistemaia-elw4-lake.vercel.app'
+    : (typeof window !== 'undefined' ? window.location.origin : ''));
 
  let perfil = $state(null);
  let loading = $state(true);
@@ -39,7 +47,7 @@
    } catch (e) { formError = e.message; return; }
   }
   qrToken = token;
-  qrImg = await QRCode.toDataURL(`${window.location.origin}/registrar?t=${token}`, { width: 320, margin: 2 });
+  qrImg = await QRCode.toDataURL(`${APP_URL}/registrar?t=${token}`, { width: 320, margin: 2 });
   qrModal = p;
  }
  async function imprimirTodosQR() {
@@ -60,7 +68,7 @@
    const items = [];
    for (const p of pacientes) {
     if (!p.qr_token) continue;
-    const img = await QRCode.toDataURL(`${window.location.origin}/registrar?t=${p.qr_token}`, { width: 200, margin: 1 });
+    const img = await QRCode.toDataURL(`${APP_URL}/registrar?t=${p.qr_token}`, { width: 200, margin: 1 });
     items.push({ img, nombre: `${p.nombre || ''} ${p.apellido || ''}`.trim(), token: p.qr_token });
    }
    if (!items.length) { formError = 'No hay pacientes para generar QR'; return; }
