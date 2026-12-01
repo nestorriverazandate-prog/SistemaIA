@@ -1,5 +1,6 @@
 <script>
   import { page } from '$app/state';
+  import { preloadCode, preloadData } from '$app/navigation';
   import { onMount } from 'svelte';
   import { limpiarSesion, cargarSesion, sesion } from '$lib/sesion.svelte.js';
   import Icon from '$lib/Icon.svelte';
@@ -27,6 +28,18 @@
   $effect(() => {
     const area = grupoDe(page.url.pathname);
     if (area) abiertas.add(area);
+  });
+
+  // Precarga el código de todas las páginas del perfil para que la
+  // navegación sea instantánea (los chunks se descargan en segundo plano)
+  $effect(() => {
+    if (!nav.length) return;
+    const hrefs = [...new Set(nav.flatMap((g) => g.items.map((i) => i.href)))];
+    hrefs.forEach((href, i) => {
+      setTimeout(() => {
+        try { preloadCode(href); preloadData(href); } catch {}
+      }, i * 60);
+    });
   });
 
   $effect(() => {
@@ -88,7 +101,7 @@
               {#each grupo.items as item (item.href)}
                 {@const activo = rutaActiva(page.url.pathname, item.href)}
                 <li>
-                  <a href={item.href} class:activo class="item" title={colapsado ? item.label : ''} aria-label={item.label} onclick={() => (movil = false)}>
+                  <a href={item.href} data-sveltekit-preload-code="hover" data-sveltekit-preload-data="hover" class:activo class="item" title={colapsado ? item.label : ''} aria-label={item.label} onclick={() => (movil = false)}>
                     <span class="ico"><Icon name={item.icon} size={18} /></span>
                     {#if !colapsado}<span class="lbl">{item.label}</span>{/if}
                     {#if activo}<span class="punto" aria-hidden="true"></span>{/if}

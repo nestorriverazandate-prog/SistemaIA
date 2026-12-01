@@ -1,7 +1,9 @@
 <script>
   import { page } from '$app/state';
+  import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
   import { api } from '$lib/api.js';
+  import { rutaNotificacion } from '$lib/notif.js';
   import Icon from '$lib/Icon.svelte';
   import { navParaRol, moduloActual } from '$lib/nav.js';
   import { sesion, cargarSesion } from '$lib/sesion.svelte.js';
@@ -45,9 +47,14 @@
     return () => clearInterval(timerNotif);
   });
 
-  async function marcarLeida(n) {
-    n.leida = true;
-    try { await api.leerNotificacion(n.id); } catch {}
+  async function abrirNotif(n) {
+    const ruta = rutaNotificacion(n);
+    if (!n.leida) {
+      n.leida = true;
+      try { await api.leerNotificacion(n.id); } catch {}
+    }
+    panelNotif = false;
+    if (ruta) goto(ruta);
   }
   async function leerTodas() {
     try { await api.leerTodas(); } catch {}
@@ -86,7 +93,7 @@
           </div>
           <div class="np-list">
             {#each notifs.slice(0, 12) as n (n.id)}
-              <button class="n-item" onclick={() => marcarLeida(n)}>
+              <button class="n-item" onclick={() => abrirNotif(n)}>
                 <span class="n-txt">{n.mensaje}</span>
                 <span class="n-fecha">{new Date(n.created_at).toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
               </button>

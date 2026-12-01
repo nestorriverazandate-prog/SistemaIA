@@ -1,6 +1,8 @@
 <script>
   import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
   import { api } from '$lib/api.js';
+  import { rutaNotificacion } from '$lib/notif.js';
   import { sesion } from '$lib/sesion.svelte.js';
   import Icon from '$lib/Icon.svelte';
 
@@ -210,6 +212,7 @@
             <li>
               <span class="dot dorado"></span>
               <div class="li-main"><span>{n.mensaje}</span></div>
+              {#if rutaNotificacion(n)}<a class="mini" href={rutaNotificacion(n)}>Ir</a>{/if}
             </li>
           {:else}
             <li class="vacio">Sin notificaciones pendientes</li>

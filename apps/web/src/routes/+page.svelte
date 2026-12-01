@@ -1,6 +1,8 @@
 <script>
  import { onMount } from 'svelte';
+ import { goto } from '$app/navigation';
  import { api, getToken, setToken } from '$lib/api';
+ import { rutaNotificacion } from '$lib/notif.js';
  import { env } from '$env/dynamic/public';
  import FotoCamara from '$lib/FotoCamara.svelte';
 
@@ -360,8 +362,10 @@
  } catch { /* silencioso */ }
  }
 
- async function marcarLeida(n) {
+ async function abrirNotif(n) {
+ const ruta = rutaNotificacion(n, perfil?.rol);
  try { await api.leerNotificacion(n.id); await cargarNotifs(); } catch {}
+ if (ruta) goto(ruta);
  }
 
  async function marcarTodas() {
@@ -529,7 +533,7 @@
  <div class="notif-panel">
  <div class="notif-head"><strong>Notificaciones</strong><button class="mini-link" onclick={marcarTodas}>Marcar todas</button></div>
  {#each notifs as n (n.id)}
- <div class="notif-item" class:noleida={!n.leida} onclick={() => marcarLeida(n)}>
+ <div class="notif-item" class:noleida={!n.leida} onclick={() => abrirNotif(n)}>
  <small>{new Date(n.created_at).toLocaleString()}</small>
  <div>{n.mensaje}</div>
  <span class="notif-tipo">{n.tipo}</span>
@@ -732,7 +736,7 @@
  <section class="card">
  <h2>Notificaciones</h2>
  {#each notifs.slice(0, 6) as n (n.id)}
- <div class="notif-item" class:noleida={!n.leida} onclick={() => marcarLeida(n)}>
+ <div class="notif-item" class:noleida={!n.leida} onclick={() => abrirNotif(n)}>
  <small>{new Date(n.created_at).toLocaleString()}</small>
  <div>{n.mensaje}</div>
  </div>
