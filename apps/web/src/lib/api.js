@@ -202,7 +202,17 @@ export const api = {
   crearJornadaCuidado: (body) => request('/api/jornadas-cuidado', { method: 'POST', body: JSON.stringify(body) }),
   actualizarJornadaCuidado: (id, body) => request(`/api/jornadas-cuidado/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   iniciarJornada: (id, body = {}) => request(`/api/jornadas-cuidado/${id}/iniciar`, { method: 'POST', body: JSON.stringify(body) }),
-  finalizarJornada: (id, body) => request(`/api/jornadas-cuidado/${id}/finalizar`, { method: 'POST', body: JSON.stringify(body) })
+  finalizarJornada: (id, body) => request(`/api/jornadas-cuidado/${id}/finalizar`, { method: 'POST', body: JSON.stringify(body) }),
+  // Centro de control de cuidadores (directivo)
+  cuidadoresDirectorio: () => request('/api/cuidadores/directorio'),
+  cuidadoresDashboard: () => request('/api/cuidadores/dashboard'),
+  cuidadoresDisponibles: (params = '') => request(`/api/cuidadores/disponibles${params}`),
+  cuidadorExpediente: (id) => request(`/api/cuidadores/expediente/${id}`),
+  cuidadoresReportes: (params = '') => request(`/api/cuidadores/reportes${params}`),
+  cuidadoresFinanzas: (params = '') => request(`/api/cuidadores/finanzas${params}`),
+  alertasCuidadoSync: () => request('/api/cuidadores/alertas/sync', { method: 'POST' }),
+  alertasCuidado: () => request('/api/cuidadores/alertas'),
+  actualizarAlertaCuidado: (id, accion) => request(`/api/alertas-cuidado/${id}`, { method: 'PATCH', body: JSON.stringify({ accion }) })
 };
 
 async function requestBlob(path) {

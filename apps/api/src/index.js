@@ -2881,11 +2881,17 @@ app.put('/api/tarifas-cuidado', requireUser, async (req, res) => {
     const items = Array.isArray(req.body?.tarifas) ? req.body.tarifas : [];
     for (const t of items) {
       if (!t.clave) continue;
-      await supabase.from('tarifas_cuidador').upsert({
+      const fila = {
         clave: String(t.clave).slice(0, 60), nombre: String(t.nombre || t.clave).slice(0, 120),
-        precio: Math.max(0, num(t.precio)), descripcion: t.descripcion ? String(t.descripcion).slice(0, 300) : null,
+        precio: Math.max(0, num(t.precio)),
+        descripcion: t.descripcion ? String(t.descripcion).slice(0, 300) : null,
         updated_at: new Date().toISOString()
-      }, { onConflict: 'clave' });
+      };
+      let { error } = await supabase.from('tarifas_cuidador').upsert({ ...fila, costo_estimado: Math.max(0, num(t.costo_estimado)) }, { onConflict: 'clave' });
+      if (error && /costo_estimado|column/i.test(error.message || '')) {
+        ({ error } = await supabase.from('tarifas_cuidador').upsert(fila, { onConflict: 'clave' }));
+      }
+      if (error) throw error;
     }
     const { data } = await supabase.from('tarifas_cuidador').select('*').order('clave');
     res.json({ tarifas: data || [] });
@@ -2943,7 +2949,7 @@ app.get('/api/solicitudes-cuidado', requireUser, async (req, res) => {
   try {
     const admin = isAdmin(req);
     let q = supabase.from('solicitudes_cuidador')
-      .select('*, pacientes(nombre, apellido, direccion, telefono, paquete_id, paquetes(nombre, precio)), perfiles!solicitudes_cuidador_familiar_id_fkey(nombre, email)')
+      .select('*, pacientes(nombre, apellido, direccion, telefono, paquete_id, paquetes(nombre, precio)), perfiles!solicitudes_cuidador_familiar_id_fkey(nombre, email), cuidador_cotizado:perfiles!solicitudes_cuidador_cotizacion_cuidador_id_fkey(nombre)')
       .order('created_at', { ascending: false }).limit(300);
     if (!admin) q = q.eq('familiar_id', req.user.id);
     else if (req.query.estado) q = q.eq('estado', req.query.estado);
@@ -2969,10 +2975,30 @@ app.patch('/api/solicitudes-cuidado/:id', requireUser, async (req, res) => {
 
     if (accion === 'revisar') { upd.estado = 'en_revision'; }
     else if (accion === 'cotizar') {
-      const c = num(cotizacion);
-      if (c <= 0) return res.status(400).json({ error: 'Indica el monto de la cotización' });
-      upd.estado = 'cotizacion'; upd.cotizacion = c;
-      notif = `Tienes una cotización de $${c.toLocaleString('es-MX')} para el servicio de cuidador ${s.jornada} de ${nomPac}. Revísala en tu portal.`;
+      const cantidad = Math.max(1, num(req.body?.cantidad) || 1);
+      const servicio = req.body?.servicio ? String(req.body.servicio).slice(0, 60) : null;
+      const cuidadorId = req.body?.cuidador_id || null;
+      let detalle = '';
+      let c = num(cotizacion);
+      if (servicio) {
+        const { data: tarifa } = await supabase.from('tarifas_cuidador').select('clave, nombre, precio').eq('clave', servicio).maybeSingle();
+        if (!tarifa) return res.status(400).json({ error: 'Servicio de tarifa no válido' });
+        if (tarifa.precio > 0) c = tarifa.precio * cantidad;
+        let nomCui = '';
+        if (cuidadorId) {
+          const { data: cui } = await supabase.from('perfiles').select('nombre').eq('id', cuidadorId).maybeSingle();
+          nomCui = cui?.nombre || '';
+        }
+        detalle = `${tarifa.nombre} × ${cantidad}${nomCui ? ' · Cuidador: ' + nomCui : ''}`;
+        upd.cotizacion_servicio = servicio;
+        upd.cotizacion_cantidad = cantidad;
+        upd.cotizacion_cuidador_id = cuidadorId;
+      } else if (cotizacion != null && c > 0) {
+        detalle = `Cotización manual por $${c.toLocaleString('es-MX')}`;
+      }
+      if (!(c > 0)) return res.status(400).json({ error: 'Indica el monto o selecciona un servicio con precio' });
+      upd.estado = 'cotizacion'; upd.cotizacion = c; upd.cotizacion_detalle = detalle || null;
+      notif = `Tienes una cotización de $${c.toLocaleString('es-MX')} para el servicio de cuidador ${s.jornada} de ${nomPac}${detalle ? ` (${detalle})` : ''}. Revísala en tu portal.`;
     } else if (accion === 'autorizar') {
       upd.estado = 'autorizada'; upd.cotizacion = s.cotizacion || upd.cotizacion || null;
       notif = `Tu solicitud de cuidador ${s.jornada} para ${nomPac} fue AUTORIZADA. En breve te asignaremos el cuidador y la fecha de inicio.`;
@@ -3000,7 +3026,7 @@ app.patch('/api/solicitudes-cuidado/:id', requireUser, async (req, res) => {
 // ---- Jornadas de cuidado ----
 async function jornadaOcupada(cuidador_id, fecha, excluirId) {
   if (!cuidador_id) return false;
-  let q = supabase.from('jornadas_cuidado').select('id').eq('cuidador_id', cuidador_id).eq('fecha', fecha).in('estado', ['programada', 'en_atencion']).limit(1);
+  let q = supabase.from('jornadas_cuidado').select('id').eq('cuidador_id', cuidador_id).eq('fecha', fecha).in('estado', ['programada', 'confirmada', 'en_atencion', 'retrasada']).limit(1);
   if (excluirId) q = q.neq('id', excluirId);
   const { data } = await q;
   return (data || []).length > 0;
@@ -3056,7 +3082,7 @@ app.get('/api/jornadas-cuidado', requireUser, async (req, res) => {
     const admin = isAdmin(req);
     const rol = req.user?.perfil?.rol;
     let q = supabase.from('jornadas_cuidado')
-      .select('*, pacientes(nombre, apellido, foto_path, direccion, telefono, cedula), perfiles!jornadas_cuidado_cuidador_id_fkey(nombre, email, profesion, avatar_path)')
+      .select('*, pacientes(nombre, apellido, foto_path, direccion, telefono, cedula, zona), perfiles!jornadas_cuidado_cuidador_id_fkey(nombre, email, profesion, avatar_path, telefono, zona, experiencia_anos)')
       .order('fecha', { ascending: false }).limit(500);
     if (admin) {
       if (req.query.desde) q = q.gte('fecha', req.query.desde);
@@ -3088,7 +3114,8 @@ app.patch('/api/jornadas-cuidado/:id', requireUser, async (req, res) => {
     const b = req.body || {};
     const { data: j } = await supabase.from('jornadas_cuidado').select('*').eq('id', req.params.id).maybeSingle();
     if (!j) return res.status(404).json({ error: 'Jornada no encontrada' });
-    if (['finalizada'].includes(j.estado)) return res.status(400).json({ error: 'La jornada ya finalizó' });
+    if (['finalizada', 'cancelada'].includes(j.estado)) return res.status(400).json({ error: 'La jornada ya está cerrada' });
+    const ESTADOS_ADMIN = ['programada', 'confirmada', 'en_atencion', 'retrasada', 'requiere_sustitucion', 'cancelada'];
     const update = {};
     if (b.cuidador_id !== undefined) {
       const nuevaFecha = b.fecha || j.fecha;
@@ -3109,10 +3136,32 @@ app.patch('/api/jornadas-cuidado/:id', requireUser, async (req, res) => {
     if (b.hora_fin !== undefined) update.hora_fin = b.hora_fin || null;
     if (b.actividades !== undefined) update.actividades = b.actividades ? String(b.actividades).slice(0, 2000) : null;
     if (b.indicaciones !== undefined) update.indicaciones = b.indicaciones ? String(b.indicaciones).slice(0, 2000) : null;
-    if (b.estado === 'cancelada') update.estado = 'cancelada';
+    if (b.observaciones !== undefined) update.observaciones = b.observaciones ? String(b.observaciones).slice(0, 2000) : null;
+    if (b.ingreso !== undefined) update.ingreso = num(b.ingreso);
+    if (b.costo_cuidador !== undefined) update.costo_cuidador = num(b.costo_cuidador);
+    if (ESTADOS_ADMIN.includes(b.estado)) {
+      update.estado = b.estado;
+      if (b.estado === 'confirmada' && j.estado !== 'confirmada') {
+        update.confirmada_at = new Date().toISOString();
+        update.confirmada_por = req.user.email;
+      }
+      if (b.estado === 'requiere_sustitucion') update.cuidador_id = null;
+    }
+    if (b.revisar_reporte === true) {
+      update.reporte_revisado = true;
+      update.reporte_revisado_por = req.user.email;
+      update.reporte_revisado_at = new Date().toISOString();
+    }
     update.updated_at = new Date().toISOString();
     if (!Object.keys(update).length) return res.status(400).json({ error: 'Nada que actualizar' });
-    const { data, error } = await supabase.from('jornadas_cuidado').update(update).eq('id', req.params.id).select().single();
+    let { data, error } = await supabase.from('jornadas_cuidado').update(update).eq('id', req.params.id).select().single();
+    for (let i = 0; i < 8 && error && /column .* does not exist/i.test(error.message || ''); i++) {
+      // Columnas nuevas del centro de control: reintentar sin ellas si falta el SQL v2
+      const m = /column "(\w+)"/.exec(error.message || '');
+      if (!m || update[m[1]] === undefined) break;
+      delete update[m[1]];
+      ({ data, error } = await supabase.from('jornadas_cuidado').update(update).eq('id', req.params.id).select().single());
+    }
     if (error) throw error;
     if (b.estado === 'cancelada') {
       await notifyFamiliares(j.paciente_id, 'jornada_cancelada', `La jornada de cuidador del ${j.fecha} fue cancelada. La agencia se pondrá en contacto.`);
@@ -3176,6 +3225,354 @@ app.post('/api/jornadas-cuidado/:id/finalizar', requireUser, async (req, res) =>
     await notifyAdminsCuidado(`Jornada ${j.jornada} FINALIZADA para ${j.pacientes?.nombre || ''} ${j.pacientes?.apellido || ''} — reporte pendiente de revisión`, { jornada_id: j.id });
     res.json({ jornada: data });
   } catch (e) { console.error('POST finalizar:', e); res.status(500).json({ error: 'Error al finalizar jornada' }); }
+});
+
+// ============================================================
+// ---------- CENTRO DE CONTROL DE CUIDADORES (directivo) ----------
+// Directorio, dashboard, disponibilidad, expediente, reportes,
+// finanzas y centro de alertas. Todo con datos reales.
+// ============================================================
+const JORNADAS_ACTIVAS_ESTADOS = ['programada', 'confirmada', 'en_atencion', 'retrasada', 'requiere_sustitucion'];
+const JORNADAS_CUIDADORES_SELECT = '*, pacientes(nombre, apellido, foto_path, direccion, telefono, zona), perfiles!jornadas_cuidado_cuidador_id_fkey(id, nombre, email, profesion, avatar_path, telefono, zona, experiencia_anos, especialidad, estado_laboral)';
+
+async function jornadasTodas() {
+  const { data } = await supabase.from('jornadas_cuidado')
+    .select(JORNADAS_CUIDADORES_SELECT)
+    .order('fecha', { ascending: false }).limit(1500);
+  return data || [];
+}
+function nomPersona(p) { return `${p?.nombre || ''} ${p?.apellido || ''}`.trim() || '—'; }
+function minutosAtraso(j) {
+  // diferencia en minutos entre llegada real y hora programada (hora local)
+  if (!j.llegada_at || !j.hora_inicio || !j.fecha) return null;
+  const prog = new Date(`${j.fecha}T${j.hora_inicio}:00`);
+  const real = new Date(j.llegada_at);
+  if (isNaN(prog) || isNaN(real)) return null;
+  return Math.round((real - prog) / 60000);
+}
+
+// ---- Directorio de cuidadores con estadísticas reales ----
+app.get('/api/cuidadores/directorio', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const [{ data: perfiles }, jornadas] = await Promise.all([
+      supabase.from('perfiles').select('*').in('rol', ['cuidador', 'staff']).eq('estado', 'aprobado').order('nombre'),
+      jornadasTodas()
+    ]);
+    const hoy = new Date().toISOString().slice(0, 10);
+    const cuidadores = (perfiles || []).map((p) => {
+      const js = jornadas.filter((j) => j.cuidador_id === p.id);
+      const finalizadas = js.filter((j) => j.estado === 'finalizada');
+      const conReporte = finalizadas.filter((j) => j.reporte && Object.values(j.reporte).some((v) => v && String(v).trim()));
+      const conIncidencia = finalizadas.filter((j) => j.reporte?.incidencias && String(j.reporte.incidencias).trim());
+      const conLlegada = finalizadas.filter((j) => minutosAtraso(j) != null);
+      const atrasos = conLlegada.filter((j) => minutosAtraso(j) > 15);
+      const pacientesAtendidos = new Set(finalizadas.map((j) => j.paciente_id)).size;
+      const hoyJ = js.find((j) => j.fecha === hoy && JORNADAS_ACTIVAS_ESTADOS.includes(j.estado));
+      return {
+        ...p,
+        stats: {
+          total: js.length,
+          finalizadas: finalizadas.length,
+          en_curso: js.filter((j) => j.estado === 'en_atencion').length,
+          incidencias: conIncidencia.length,
+          reportes: conReporte.length,
+          pacientes_atendidos: pacientesAtendidos,
+          puntualidad_pct: conLlegada.length ? Math.round(((conLlegada.length - atrasos.length) / conLlegada.length) * 100) : null,
+          atraso_prom_min: atrasos.length ? Math.round(atrasos.reduce((a, j) => a + Math.max(0, minutosAtraso(j)), 0) / atrasos.length) : 0,
+          ultimo_servicio: finalizadas[0]?.fecha || null
+        },
+        jornada_hoy: hoyJ ? { id: hoyJ.id, jornada: hoyJ.jornada, paciente: nomPersona(hoyJ.pacientes), estado: hoyJ.estado } : null
+      };
+    });
+    res.json({ cuidadores });
+  } catch (e) { console.error('GET directorio cuidadores:', e); res.status(500).json({ error: 'Error' }); }
+});
+
+// ---- Dashboard ejecutivo ----
+app.get('/api/cuidadores/dashboard', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const [{ data: perfiles }, jornadas, { data: solicitudes }] = await Promise.all([
+      supabase.from('perfiles').select('id, nombre, rol, estado_laboral').in('rol', ['cuidador', 'staff']).eq('estado', 'aprobado'),
+      jornadasTodas(),
+      supabase.from('solicitudes_cuidador').select('id, estado, created_at').limit(500)
+    ]);
+    const hoy = new Date().toISOString().slice(0, 10);
+    const ahora = new Date();
+    const mesActual = hoy.slice(0, 7);
+    const mesAnterior = new Date(ahora.getFullYear(), ahora.getMonth() - 1, 1).toISOString().slice(0, 7);
+    const jsHoy = jornadas.filter((j) => j.fecha === hoy);
+    const activas = jsHoy.filter((j) => JORNADAS_ACTIVAS_ESTADOS.includes(j.estado));
+    const completadasMes = jornadas.filter((j) => j.estado === 'finalizada' && (j.fecha || '').startsWith(mesActual));
+    const completadasMesAnt = jornadas.filter((j) => j.estado === 'finalizada' && (j.fecha || '').startsWith(mesAnterior));
+    const conIncidencia = (j) => j.reporte?.incidencias && String(j.reporte.incidencias).trim();
+    const pendientes = solicitudes?.filter((s) => ['pendiente', 'en_revision'].includes(s.estado)) || [];
+    res.json({
+      kpis: {
+        cuidadores_total: (perfiles || []).length,
+        cuidadores_disponibles: (perfiles || []).filter((p) => !jsHoy.some((j) => j.cuidador_id === p.id && JORNADAS_ACTIVAS_ESTADOS.includes(j.estado))).length,
+        cuidadores_activos: new Set(activas.map((j) => j.cuidador_id).filter(Boolean)).size,
+        en_servicio: jsHoy.filter((j) => j.estado === 'en_atencion').length,
+        jornadas_hoy: jsHoy.length,
+        jornadas_hoy_completadas: jsHoy.filter((j) => j.estado === 'finalizada').length,
+        jornadas_pendientes: jornadas.filter((j) => j.estado === 'programada' && j.fecha >= hoy && !j.cuidador_id).length,
+        incidencias_mes: completadasMes.filter(conIncidencia).length,
+        solicitudes_pendientes: pendientes.length,
+        completadas_mes: completadasMes.length,
+        completadas_mes_anterior: completadasMesAnt.length
+      },
+      ultimas_jornadas: jornadas.slice(0, 8)
+    });
+  } catch (e) { console.error('GET dashboard cuidadores:', e); res.status(500).json({ error: 'Error' }); }
+});
+
+// ---- Disponibilidad y recomendación de cuidadores ----
+app.get('/api/cuidadores/disponibles', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const { fecha, jornada, paciente_id } = req.query;
+    if (!fecha) return res.status(400).json({ error: 'Indica la fecha' });
+    const [{ data: perfiles }, jornadas, { data: pac }] = await Promise.all([
+      supabase.from('perfiles').select('*').in('rol', ['cuidador', 'staff']).eq('estado', 'aprobado'),
+      supabase.from('jornadas_cuidado').select('cuidador_id, estado, fecha, jornada, paciente_id')
+        .eq('fecha', fecha).in('estado', ['programada', 'confirmada', 'en_atencion', 'retrasada']).limit(200),
+      paciente_id ? supabase.from('pacientes').select('id, zona').eq('id', paciente_id).maybeSingle() : Promise.resolve({ data: null })
+    ]);
+    const ocupados = new Set((jornadas || []).map((j) => j.cuidador_id).filter(Boolean));
+    const mismoTurno = new Set((jornadas || []).filter((j) => !jornada || j.jornada === jornada).map((j) => j.cuidador_id).filter(Boolean));
+    // historial: cuidadores que ya atendieron a este paciente (continuidad)
+    const previos = paciente_id
+      ? (await supabase.from('jornadas_cuidado').select('cuidador_id').eq('paciente_id', paciente_id).eq('estado', 'finalizada').limit(200)).data || []
+      : [];
+    const vecesPrevio = {};
+    previos.forEach((j) => { vecesPrevio[j.cuidador_id] = (vecesPrevio[j.cuidador_id] || 0) + 1; });
+
+    const sugerencias = (perfiles || []).map((p) => {
+      const motivos = [];
+      let score = 0;
+      const ocupado = ocupados.has(p.id);
+      if (ocupado) { motivos.push('Ya tiene jornada ese día'); score -= 100; }
+      else if (mismoTurno.has(p.id)) { motivos.push('Tiene jornada en el otro turno'); score -= 30; }
+      if (vecesPrevio[p.id]) { score += 40; motivos.push(`Conoce al paciente (${vecesPrevio[p.id]} servicio(s) previos)`); }
+      if (pac?.zona && p.zona && String(p.zona).toLowerCase() === String(pac.zona).toLowerCase()) { score += 15; motivos.push('Zona de cobertura coincide'); }
+      const exp = Number(p.experiencia_anos || 0);
+      if (exp >= 3) { score += 10; motivos.push(`${exp} años de experiencia`); }
+      else if (exp > 0) { score += 5; motivos.push(`${exp} año(s) de experiencia`); }
+      if (p.especialidad) motivos.push(p.especialidad);
+      return { id: p.id, nombre: p.nombre, email: p.email, profesion: p.profesion, zona: p.zona, experiencia_anos: p.experiencia_anos, especialidad: p.especialidad, telefono: p.telefono, score, disponible: !ocupado, motivos };
+    }).sort((a, b) => b.score - a.score);
+    res.json({ fecha, jornada: jornada || null, sugerencias });
+  } catch (e) { console.error('GET disponibles:', e); res.status(500).json({ error: 'Error' }); }
+});
+
+// ---- Expediente del cuidador ----
+app.get('/api/cuidadores/expediente/:id', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const { data: p } = await supabase.from('perfiles').select('*').eq('id', req.params.id).maybeSingle();
+    if (!p) return res.status(404).json({ error: 'Cuidador no encontrado' });
+    const jornadas = (await jornadasTodas()).filter((j) => j.cuidador_id === p.id);
+    const finalizadas = jornadas.filter((j) => j.estado === 'finalizada');
+    const conLlegada = finalizadas.filter((j) => minutosAtraso(j) != null);
+    const atrasos = conLlegada.filter((j) => minutosAtraso(j) > 15);
+    const conReporte = finalizadas.filter((j) => j.reporte && Object.values(j.reporte).some((v) => v && String(v).trim()));
+    const conIncidencia = finalizadas.filter((j) => j.reporte?.incidencias && String(j.reporte.incidencias).trim());
+    const pacientesAtendidos = [...new Set(finalizadas.map((j) => j.paciente_id))];
+    let desempeno = null;
+    if (finalizadas.length) {
+      const puntualidad = conLlegada.length ? Math.round(((conLlegada.length - atrasos.length) / conLlegada.length) * 100) : null;
+      const calidadReportes = finalizadas.length ? Math.round((conReporte.length / finalizadas.length) * 100) : 0;
+      const incidenciasPor100 = Math.round((conIncidencia.length / finalizadas.length) * 100);
+      // Desempeño verificable: puntualidad 40%, reportes 30%, bajas incidencias 30%
+      const punt = puntualidad == null ? 70 : puntualidad;
+      desempeno = Math.round(punt * 0.4 + calidadReportes * 0.3 + Math.max(0, 100 - incidenciasPor100 * 3) * 0.3);
+    }
+    res.json({
+      cuidador: p,
+      desempeno,
+      metricas: {
+        total_jornadas: jornadas.length,
+        finalizadas: finalizadas.length,
+        en_curso: jornadas.filter((j) => j.estado === 'en_atencion').length,
+        pacientes_atendidos: pacientesAtendidos.length,
+        puntualidad_pct: conLlegada.length ? Math.round(((conLlegada.length - atrasos.length) / conLlegada.length) * 100) : null,
+        reportes_completos_pct: finalizadas.length ? Math.round((conReporte.length / finalizadas.length) * 100) : null,
+        incidencias: conIncidencia.length,
+        ultimo_servicio: finalizadas[0]?.fecha || null
+      },
+      historial: jornadas.slice(0, 60)
+    });
+  } catch (e) { console.error('GET expediente cuidador:', e); res.status(500).json({ error: 'Error' }); }
+});
+
+// ---- Reportes de atención ----
+app.get('/api/cuidadores/reportes', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const { desde, hasta, cuidador_id, paciente_id, solo_pendientes } = req.query;
+    let q = supabase.from('jornadas_cuidado')
+      .select(JORNADAS_CUIDADORES_SELECT)
+      .eq('estado', 'finalizada')
+      .order('salida_at', { ascending: false, nullsFirst: false }).limit(400);
+    if (desde) q = q.gte('fecha', desde);
+    if (hasta) q = q.lte('fecha', hasta);
+    if (cuidador_id) q = q.eq('cuidador_id', cuidador_id);
+    if (paciente_id) q = q.eq('paciente_id', paciente_id);
+    const { data } = await q;
+    let rows = (data || []).filter((j) => j.reporte && Object.values(j.reporte).some((v) => v && String(v).trim()));
+    if (solo_pendientes === '1') rows = rows.filter((j) => !j.reporte_revisado);
+    res.json({ reportes: rows });
+  } catch (e) { res.status(500).json({ error: 'Error' }); }
+});
+
+// ---- Finanzas del módulo de cuidadores ----
+app.get('/api/cuidadores/finanzas', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const { desde, hasta, cuidador_id, paciente_id, jornada: tipo } = req.query;
+    const ini = desde || new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10);
+    const fin = hasta || new Date().toISOString().slice(0, 10);
+    let q = supabase.from('jornadas_cuidado')
+      .select(JORNADAS_CUIDADORES_SELECT + ', solicitud_id, solicitudes_cuidador(cotizacion)')
+      .gte('fecha', ini).lte('fecha', fin).neq('estado', 'cancelada')
+      .order('fecha', { ascending: false }).limit(1000);
+    if (cuidador_id) q = q.eq('cuidador_id', cuidador_id);
+    if (paciente_id) q = q.eq('paciente_id', paciente_id);
+    if (tipo) q = q.eq('jornada', tipo);
+    const { data: jornadas } = await q;
+    const { data: tarifas } = await supabase.from('tarifas_cuidador').select('clave, precio, costo_estimado').eq('activo', true);
+    const precioTarifa = Object.fromEntries((tarifas || []).map((t) => [t.clave, t]));
+    const claveJornada = (j) => j.jornada === 'diurna' ? 'jornada_diurna' : j.jornada === 'nocturna' ? 'jornada_nocturna' : 'servicio_ocasional';
+
+    const filas = (jornadas || []).map((j) => {
+      const t = precioTarifa[claveJornada(j)] || {};
+      const cotizacion = j.solicitudes_cuidador?.cotizacion ?? j.solicitudes_cuidador?.[0]?.cotizacion;
+      const ingreso = num(j.ingreso ?? cotizacion ?? t.precio ?? 0);
+      const costo = num(j.costo_cuidador ?? t.costo_estimado ?? 0);
+      const origen = j.ingreso != null ? 'manual' : cotizacion != null ? 'cotizacion' : (t.precio ? 'tarifa' : 'sin_costo');
+      return {
+        id: j.id, fecha: j.fecha, jornada: j.jornada, estado: j.estado,
+        paciente: nomPersona(j.pacientes), cuidador: nomPersona(j.perfiles),
+        ingreso, costo, margen: ingreso - costo, origen,
+        pendiente: j.estado !== 'finalizada' && ingreso > 0
+      };
+    });
+    const tot = filas.reduce((a, f) => ({ ingreso: a.ingreso + f.ingreso, costo: a.costo + f.costo, margen: a.margen + f.margen }), { ingreso: 0, costo: 0, margen: 0 });
+    const porCuidador = {};
+    for (const f of filas) {
+      const k = f.cuidador;
+      porCuidador[k] = porCuidador[k] || { cuidador: k, jornadas: 0, ingreso: 0, costo: 0, margen: 0 };
+      porCuidador[k].jornadas++; porCuidador[k].ingreso += f.ingreso; porCuidador[k].costo += f.costo; porCuidador[k].margen += f.margen;
+    }
+    res.json({
+      periodo: { desde: ini, hasta: fin },
+      totales: { ...tot, jornadas: filas.length, pendientes: filas.filter((f) => f.pendiente).length },
+      por_cuidador: Object.values(porCuidador).sort((a, b) => b.margen - a.margen),
+      filas
+    });
+  } catch (e) { console.error('GET finanzas cuidadores:', e); res.status(500).json({ error: 'Error' }); }
+});
+
+// ---- Centro de alertas ----
+function alertasCalculadas(jornadas, solicitudes, ahora = new Date()) {
+  const hoy = ahora.toISOString().slice(0, 10);
+  const manana = new Date(ahora.getTime() + 86400000).toISOString().slice(0, 10);
+  const out = [];
+  const push = (clave, tipo, severidad, mensaje, j = null, s = null) =>
+    out.push({ clave, tipo, severidad, mensaje, jornada_id: j?.id || null, solicitud_id: s?.id || null, paciente_id: j?.paciente_id || s?.paciente_id || null });
+
+  for (const j of jornadas) {
+    const nomPac = nomPersona(j.pacientes);
+    const nomCui = nomPersona(j.perfiles);
+    const activas = JORNADAS_ACTIVAS_ESTADOS.includes(j.estado);
+    if (!activas) continue;
+    if (j.fecha === hoy && !j.cuidador_id) push(`sin_asig_${j.id}`, 'sin_asignacion', 'alta', `Jornada ${j.jornada} de HOY para ${nomPac} sin cuidador asignado`, j);
+    if (j.fecha === manana && !j.cuidador_id) push(`sin_asig_manana_${j.id}`, 'sin_asignacion', 'media', `Jornada ${j.jornada} de MAÑANA para ${nomPac} aún sin cuidador`, j);
+    if (j.fecha === hoy && j.cuidador_id && ['programada', 'confirmada'].includes(j.estado)) {
+      const prog = j.hora_inicio ? new Date(`${j.fecha}T${j.hora_inicio}:00`) : null;
+      const minutosTarde = prog && !isNaN(prog) ? Math.round((ahora - prog) / 60000) : null;
+      if (minutosTarde != null && minutosTarde > 30 && !j.llegada_at) {
+        push(`retraso_${j.id}`, 'retraso', minutosTarde > 60 ? 'critica' : 'alta', `${nomCui} lleva ${minutosTarde} min de retraso en jornada ${j.jornada} de ${nomPac} (entrada ${j.hora_inicio})`, j);
+      }
+      if (j.estado === 'programada' && minutosTarde != null && minutosTarde > 0) {
+        push(`sin_entrada_${j.id}`, 'sin_entrada', 'media', `Jornada ${j.jornada} de ${nomPac} ya inició su horario y ${nomCui} no registra entrada`, j);
+      }
+    }
+    if (j.estado === 'en_atencion' && j.fecha < hoy) {
+      push(`sin_salida_${j.id}`, 'sin_salida', 'critica', `La jornada de ${nomPac} del ${j.fecha} sigue "en atención" — no se registró salida`, j);
+    }
+    if (j.estado === 'en_atencion' && j.fecha === hoy && j.hora_fin) {
+      const fin = new Date(`${j.fecha}T${j.hora_fin}:00`);
+      // jornada nocturna: hora_fin 07:00 del día siguiente
+      const finReal = j.jornada === 'nocturna' ? new Date(fin.getTime() + 86400000) : fin;
+      if (!isNaN(finReal) && ahora > finReal) {
+        push(`por_finalizar_${j.id}`, 'por_finalizar', 'media', `La jornada de ${nomPac} con ${nomCui} ya pasó su horario de salida (${j.hora_fin}) y sigue activa`, j);
+      }
+    }
+    if (j.estado === 'finalizada' && j.reporte && !j.reporte_revisado) {
+      const tieneReporte = Object.values(j.reporte).some((v) => v && String(v).trim());
+      if (tieneReporte) push(`reporte_${j.id}`, 'reporte_pendiente', 'baja', `Reporte de atención pendiente de revisión: ${nomPac} · ${nomCui} · ${j.fecha}`, j);
+    }
+    if (j.estado === 'requiere_sustitucion') {
+      push(`sustitucion_${j.id}`, 'sustitucion', 'alta', `La jornada de ${nomPac} del ${j.fecha} REQUIERE sustitución de cuidador`, j);
+    }
+  }
+  for (const s of solicitudes || []) {
+    if (['pendiente', 'en_revision'].includes(s.estado)) {
+      const horas = (ahora - new Date(s.created_at)) / 36e5;
+      if (horas > 24) push(`sol_antigua_${s.id}`, 'solicitud_antigua', 'media', `Solicitud de cuidador para ${nomPersona(s.pacientes)} lleva ${Math.round(horas / 24)} día(s) sin resolver`, null, s);
+    }
+    if (s.estado === 'cotizacion') {
+      const horas = (ahora - new Date(s.created_at)) / 36e5;
+      if (horas > 48) push(`coti_${s.id}`, 'cotizacion_pendiente', 'baja', `Cotización de ${nomPersona(s.pacientes)} esperando autorización del familiar hace ${Math.round(horas / 24)} día(s)`, null, s);
+    }
+  }
+  return out;
+}
+
+app.post('/api/cuidadores/alertas/sync', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const [jornadas, { data: solicitudes }] = await Promise.all([
+      jornadasTodas(), supabase.from('solicitudes_cuidador').select('*, pacientes(nombre, apellido)').limit(300)
+    ]);
+    const calculadas = alertasCalculadas(jornadas, solicitudes);
+    const { data: existentes } = await supabase.from('alertas_cuidado').select('clave, estado').in('estado', ['abierta', 'atendida']).limit(1000);
+    const yaEsta = new Set((existentes || []).map((a) => a.clave));
+    const nuevas = calculadas.filter((a) => !yaEsta.has(a.clave));
+    if (nuevas.length) await supabase.from('alertas_cuidado').insert(nuevas).then(() => {});
+    res.json({ generadas: nuevas.length, total_abiertas: calculadas.length });
+  } catch (e) { console.error('POST alertas sync:', e); res.status(500).json({ error: 'Error' }); }
+});
+
+app.get('/api/cuidadores/alertas', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const { data, error } = await supabase.from('alertas_cuidado')
+      .select('*, jornadas_cuidado(jornada, fecha, hora_inicio, estado), solicitudes_cuidador(jornada, frecuencia)')
+      .order('created_at', { ascending: false }).limit(200);
+    if (error && /relation .* does not exist/i.test(error.message || '')) return res.json({ alertas: [], historial: [], pendiente_sql: true });
+    if (error) throw error;
+    const sevOrd = { critica: 0, alta: 1, media: 2, baja: 3 };
+    const abiertas = (data || []).filter((a) => a.estado === 'abierta')
+      .sort((a, b) => (sevOrd[a.severidad] ?? 9) - (sevOrd[b.severidad] ?? 9) || b.created_at.localeCompare(a.created_at));
+    res.json({ alertas: abiertas, historial: (data || []).filter((a) => a.estado !== 'abierta').slice(0, 20) });
+  } catch (e) { res.status(500).json({ error: 'Error' }); }
+});
+
+app.patch('/api/alertas-cuidado/:id', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const { accion } = req.body || {};
+    if (!['atender', 'descartar', 'reabrir'].includes(accion)) return res.status(400).json({ error: 'Acción inválida' });
+    const upd = accion === 'reabrir'
+      ? { estado: 'abierta', atendida_por: null, atendida_at: null }
+      : { estado: accion === 'atender' ? 'atendida' : 'descartada', atendida_por: req.user.email, atendida_at: new Date().toISOString() };
+    const { data, error } = await supabase.from('alertas_cuidado').update(upd).eq('id', req.params.id).select().single();
+    if (error) throw error;
+    res.json({ alerta: data });
+  } catch (e) { res.status(500).json({ error: 'Error' }); }
 });
 
 // ---------- Evaluación de desempeño del empleado ----------
