@@ -2,6 +2,7 @@
  import { onMount } from 'svelte';
  import { goto } from '$app/navigation';
  import { api, getToken, setToken } from '$lib/api';
+ import { cargarSesion } from '$lib/sesion.svelte.js';
  import { rutaNotificacion } from '$lib/notif.js';
  import { env } from '$env/dynamic/public';
  import FotoCamara from '$lib/FotoCamara.svelte';
@@ -37,6 +38,7 @@
 
  async function entrar(data) {
  setToken(data.token);
+ await cargarSesion(); // activa el menú lateral de inmediato, sin recargar
  user = { email: data.perfil?.email || email };
  perfil = data.perfil || null;
  password = '';

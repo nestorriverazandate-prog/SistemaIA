@@ -15,6 +15,7 @@ if (typeof window !== 'undefined') {
     const last = Number(localStorage.getItem('lastActivity') || Date.now());
     if (Date.now() - last > IDLE_LIMIT_MS && getToken()) {
       setToken(null);
+      window.dispatchEvent(new Event('agi:sesion-expirada'));
       if (window.location.pathname !== '/') window.location.href = '/';
     }
   }, 30000);
@@ -39,6 +40,7 @@ async function request(path, options = {}) {
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && token) {
     setToken(null);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('agi:sesion-expirada'));
     throw new Error('Sesión expirada');
   }
   if (!res.ok) {
