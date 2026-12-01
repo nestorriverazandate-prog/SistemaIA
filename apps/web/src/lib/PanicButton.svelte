@@ -187,7 +187,8 @@
   title="Botón de pánico"
   aria-label="Botón de pánico"
 >
-  <Icon name="siren" size={17} />
+  <Icon name="siren" size={15} />
+  <span class="panic-txt">{fase === 'activa' ? 'Emergencia' : 'Pánico'}</span>
   {#if fase === 'activa'}<span class="badge"></span>{/if}
 </button>
 
@@ -236,11 +237,14 @@
 
 <style>
   .panic-btn {
-    position: relative; width: 38px; height: 38px; border-radius: 10px;
+    position: relative; height: 38px; padding: 0 12px; border-radius: 10px;
     border: 1px solid #f3c1bb; background: #fff; color: #c0392b;
-    display: flex; align-items: center; justify-content: center; cursor: pointer;
+    display: flex; align-items: center; gap: 6px; cursor: pointer;
+    font-size: 12.5px; font-weight: 800; letter-spacing: .02em;
     transition: background .15s, border-color .15s, transform .15s;
   }
+  .panic-txt { white-space: nowrap; }
+  @media (max-width: 900px) { .panic-txt { display: none; } .panic-btn { padding: 0 10px; } }
   .panic-btn:hover { background: #fdecea; border-color: #e74c3c; transform: scale(1.05); }
   .panic-btn.activa { background: #c0392b; border-color: #c0392b; color: #fff; animation: pulsoIcono 1.6s infinite; }
   .panic-btn.atendida { background: #16a085; border-color: #16a085; color: #fff; animation: pulsoIcono 2.4s infinite; }

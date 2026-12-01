@@ -79,7 +79,6 @@
   </div>
 
   <div class="der">
-    <PanicButton />
     <span class="reloj" title={fechaTxt}>{fechaTxt} · {horaTxt}</span>
 
     <div class="notif-wrap">
@@ -107,6 +106,8 @@
         </div>
       {/if}
     </div>
+
+    <PanicButton />
 
     <a href="/mensajeria" class="icono-btn" title="Mensajes" aria-label="Mensajes">
       <Icon name="chat" size={18} />
