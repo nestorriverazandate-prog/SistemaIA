@@ -191,7 +191,18 @@ export const api = {
   comprobantes: (params = '') => request(`/api/comprobantes${params}`),
   enviarComprobante: (body) => request('/api/comprobantes', { method: 'POST', body: JSON.stringify(body) }),
   comprobanteUrl: (id) => request(`/api/comprobantes/${id}/comprobante`),
-  validarComprobante: (id, body) => request(`/api/comprobantes/${id}`, { method: 'PATCH', body: JSON.stringify(body) })
+  validarComprobante: (id, body) => request(`/api/comprobantes/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  // Cuidadores geriátricos
+  tarifasCuidado: () => request('/api/tarifas-cuidado'),
+  guardarTarifasCuidado: (tarifas) => request('/api/tarifas-cuidado', { method: 'PUT', body: JSON.stringify({ tarifas }) }),
+  solicitudesCuidado: (params = '') => request(`/api/solicitudes-cuidado${params}`),
+  crearSolicitudCuidado: (body) => request('/api/solicitudes-cuidado', { method: 'POST', body: JSON.stringify(body) }),
+  actualizarSolicitudCuidado: (id, body) => request(`/api/solicitudes-cuidado/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  jornadasCuidado: (params = '') => request(`/api/jornadas-cuidado${params}`),
+  crearJornadaCuidado: (body) => request('/api/jornadas-cuidado', { method: 'POST', body: JSON.stringify(body) }),
+  actualizarJornadaCuidado: (id, body) => request(`/api/jornadas-cuidado/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  iniciarJornada: (id, body = {}) => request(`/api/jornadas-cuidado/${id}/iniciar`, { method: 'POST', body: JSON.stringify(body) }),
+  finalizarJornada: (id, body) => request(`/api/jornadas-cuidado/${id}/finalizar`, { method: 'POST', body: JSON.stringify(body) })
 };
 
 async function requestBlob(path) {

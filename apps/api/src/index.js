@@ -2848,6 +2848,336 @@ app.patch('/api/comprobantes/:id', requireUser, async (req, res) => {
   } catch (e) { console.error('PATCH comprobante:', e); res.status(500).json({ error: 'Error al validar comprobante' }); }
 });
 
+// ============================================================
+// ---------- CUIDADORES GERIÁTRICOS ----------
+// Familiar solicita → directivo cotiza/autoriza → se programan
+// jornadas → cuidador inicia/finaliza con reporte digital.
+// ============================================================
+async function notifyAdminsCuidado(mensaje, datos) {
+  try {
+    const { data: admins } = await supabase.from('perfiles').select('id').eq('rol', 'admin').eq('estado', 'aprobado');
+    const rows = (admins || []).map((a) => ({ destinatario_id: a.id, tipo: 'cuidado', mensaje, datos: datos || {} }));
+    if (rows.length) await supabase.from('notificaciones').insert(rows);
+  } catch (e) { console.error('notifyAdminsCuidado:', e); }
+}
+const JORNADAS_CUIDADO = ['diurna', 'nocturna'];
+const HORARIO_JORNADA = { diurna: '07:00 - 19:00', nocturna: '19:00 - 07:00' };
+
+// ---- Tarifas ----
+app.get('/api/tarifas-cuidado', requireUser, async (req, res) => {
+  try {
+    const { data, error } = await supabase.from('tarifas_cuidador').select('*').eq('activo', true).order('clave');
+    if (error) throw error;
+    res.json({ tarifas: data || [] });
+  } catch (e) {
+    if (/relation .* does not exist/i.test(e.message || '')) return res.json({ tarifas: [] });
+    res.status(500).json({ error: 'Error' });
+  }
+});
+
+app.put('/api/tarifas-cuidado', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const items = Array.isArray(req.body?.tarifas) ? req.body.tarifas : [];
+    for (const t of items) {
+      if (!t.clave) continue;
+      await supabase.from('tarifas_cuidador').upsert({
+        clave: String(t.clave).slice(0, 60), nombre: String(t.nombre || t.clave).slice(0, 120),
+        precio: Math.max(0, num(t.precio)), descripcion: t.descripcion ? String(t.descripcion).slice(0, 300) : null,
+        updated_at: new Date().toISOString()
+      }, { onConflict: 'clave' });
+    }
+    const { data } = await supabase.from('tarifas_cuidador').select('*').order('clave');
+    res.json({ tarifas: data || [] });
+  } catch (e) { console.error('PUT tarifas:', e); res.status(500).json({ error: 'Error al guardar tarifas' }); }
+});
+
+// ---- Solicitudes del familiar ----
+app.post('/api/solicitudes-cuidado', requireUser, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const admin = isAdmin(req);
+    const familiar_id = admin ? (b.familiar_id || req.user.id) : req.user.id;
+    if (!admin && !['familiar', 'staff', 'cuidador'].includes(req.user?.perfil?.rol)) {
+      // cualquier usuario con vínculo también puede (paciente/personal)
+    }
+    const { paciente_id } = b;
+    if (!paciente_id || !JORNADAS_CUIDADO.includes(b.jornada) || !b.fecha_inicio) {
+      return res.status(400).json({ error: 'Paciente, jornada y fecha de inicio son obligatorios' });
+    }
+    if (!admin) {
+      const { data: v } = await supabase.from('vinculos_familiar').select('id').eq('paciente_id', paciente_id).eq('familiar_id', familiar_id).eq('activo', true).limit(1);
+      if (!v?.length) return res.status(403).json({ error: 'Ese adulto mayor no está vinculado a tu cuenta' });
+    }
+    const { data: pac } = await supabase.from('pacientes').select('id, nombre, apellido').eq('id', paciente_id).maybeSingle();
+    if (!pac) return res.status(404).json({ error: 'Paciente no encontrado' });
+    const frecuencia = ['ocasional', 'semanal', 'recurrente'].includes(b.frecuencia) ? b.frecuencia : 'ocasional';
+    const { data, error } = await supabase.from('solicitudes_cuidador').insert({
+      familiar_id, paciente_id, jornada: b.jornada, fecha_inicio: b.fecha_inicio,
+      dias_semana: b.dias_semana ? String(b.dias_semana).slice(0, 120) : null,
+      frecuencia,
+      necesidades: b.necesidades ? String(b.necesidades).slice(0, 2000) : null,
+      nivel_dependencia: b.nivel_dependencia ? String(b.nivel_dependencia).slice(0, 60) : null,
+      indicaciones: b.indicaciones ? String(b.indicaciones).slice(0, 2000) : null,
+      contacto_emergencia: b.contacto_emergencia ? String(b.contacto_emergencia).slice(0, 200) : null
+    }).select().single();
+    if (error) {
+      if (/relation .* does not exist/i.test(error.message || '')) return res.status(503).json({ error: 'Falta ejecutar supabase/schema-cuidadores.sql' });
+      throw error;
+    }
+    const { data: fam } = await supabase.from('perfiles').select('nombre').eq('id', familiar_id).maybeSingle();
+    await notifyAdminsCuidado(
+      `Nueva solicitud de cuidador: ${fam?.nombre || 'Familiar'} solicita jornada ${b.jornada} para ${pac.nombre} ${pac.apellido} (${frecuencia})`,
+      { solicitud_id: data.id, paciente_id }
+    );
+    await supabase.from('notificaciones').insert({
+      destinatario_id: familiar_id, tipo: 'solicitud_cuidador',
+      mensaje: `Recibimos tu solicitud de cuidador (${b.jornada}) para ${pac.nombre} ${pac.apellido}. Estado: pendiente de revisión por la agencia.`,
+      datos: { solicitud_id: data.id }
+    }).then(() => {});
+    res.status(201).json({ solicitud: data });
+  } catch (e) { console.error('POST solicitud:', e); res.status(500).json({ error: 'Error al enviar solicitud' }); }
+});
+
+app.get('/api/solicitudes-cuidado', requireUser, async (req, res) => {
+  try {
+    const admin = isAdmin(req);
+    let q = supabase.from('solicitudes_cuidador')
+      .select('*, pacientes(nombre, apellido, direccion, telefono, paquete_id, paquetes(nombre, precio)), perfiles!solicitudes_cuidador_familiar_id_fkey(nombre, email)')
+      .order('created_at', { ascending: false }).limit(300);
+    if (!admin) q = q.eq('familiar_id', req.user.id);
+    else if (req.query.estado) q = q.eq('estado', req.query.estado);
+    const { data, error } = await q;
+    if (error) throw error;
+    res.json({ solicitudes: data || [] });
+  } catch (e) { res.status(500).json({ error: 'Error' }); }
+});
+
+// Directivo gestiona la solicitud: revisar / cotizar / autorizar / rechazar
+app.patch('/api/solicitudes-cuidado/:id', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const { accion, cotizacion, motivo } = req.body || {};
+    const { data: s } = await supabase.from('solicitudes_cuidador')
+      .select('*, pacientes(nombre, apellido), perfiles!solicitudes_cuidador_familiar_id_fkey(nombre)')
+      .eq('id', req.params.id).maybeSingle();
+    if (!s) return res.status(404).json({ error: 'Solicitud no encontrada' });
+    if (['rechazada', 'cancelada'].includes(s.estado)) return res.status(400).json({ error: 'La solicitud ya está cerrada' });
+    const upd = { revisado_por: req.user.email, revisado_at: new Date().toISOString() };
+    let notif = null;
+    const nomPac = `${s.pacientes?.nombre || ''} ${s.pacientes?.apellido || ''}`.trim();
+
+    if (accion === 'revisar') { upd.estado = 'en_revision'; }
+    else if (accion === 'cotizar') {
+      const c = num(cotizacion);
+      if (c <= 0) return res.status(400).json({ error: 'Indica el monto de la cotización' });
+      upd.estado = 'cotizacion'; upd.cotizacion = c;
+      notif = `Tienes una cotización de $${c.toLocaleString('es-MX')} para el servicio de cuidador ${s.jornada} de ${nomPac}. Revísala en tu portal.`;
+    } else if (accion === 'autorizar') {
+      upd.estado = 'autorizada'; upd.cotizacion = s.cotizacion || upd.cotizacion || null;
+      notif = `Tu solicitud de cuidador ${s.jornada} para ${nomPac} fue AUTORIZADA. En breve te asignaremos el cuidador y la fecha de inicio.`;
+    } else if (accion === 'rechazar') {
+      const mot = String(motivo || '').trim().slice(0, 300);
+      if (!mot) return res.status(400).json({ error: 'Indica el motivo del rechazo' });
+      upd.estado = 'rechazada'; upd.motivo_rechazo = mot;
+      notif = `Tu solicitud de cuidador para ${nomPac} fue rechazada. Motivo: ${mot}`;
+    } else if (accion === 'cancelar') { upd.estado = 'cancelada'; notif = `Tu solicitud de cuidador para ${nomPac} fue cancelada por la agencia.`; }
+    else return res.status(400).json({ error: 'Acción inválida' });
+
+    const { data, error } = await supabase.from('solicitudes_cuidador').update(upd).eq('id', req.params.id).select().single();
+    if (error) throw error;
+    if (notif) {
+      await supabase.from('notificaciones').insert({
+        destinatario_id: s.familiar_id,
+        tipo: accion === 'autorizar' ? 'cuidador_autorizado' : accion === 'rechazar' ? 'cuidador_rechazado' : 'cotizacion_cuidador',
+        mensaje: notif, datos: { solicitud_id: s.id, paciente_id: s.paciente_id, cotizacion: upd.cotizacion || null }
+      }).then(() => {});
+    }
+    res.json({ solicitud: data });
+  } catch (e) { console.error('PATCH solicitud:', e); res.status(500).json({ error: 'Error al actualizar solicitud' }); }
+});
+
+// ---- Jornadas de cuidado ----
+async function jornadaOcupada(cuidador_id, fecha, excluirId) {
+  if (!cuidador_id) return false;
+  let q = supabase.from('jornadas_cuidado').select('id').eq('cuidador_id', cuidador_id).eq('fecha', fecha).in('estado', ['programada', 'en_atencion']).limit(1);
+  if (excluirId) q = q.neq('id', excluirId);
+  const { data } = await q;
+  return (data || []).length > 0;
+}
+
+app.post('/api/jornadas-cuidado', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo asigna jornadas' });
+  try {
+    const b = req.body || {};
+    if (!b.paciente_id || !JORNADAS_CUIDADO.includes(b.jornada) || !b.fecha) {
+      return res.status(400).json({ error: 'Paciente, jornada y fecha son obligatorios' });
+    }
+    if (b.cuidador_id && await jornadaOcupada(b.cuidador_id, b.fecha)) {
+      return res.status(409).json({ error: 'Ese cuidador ya tiene una jornada ese día' });
+    }
+    const { data: pac } = await supabase.from('pacientes').select('id, nombre, apellido, direccion, telefono').eq('id', b.paciente_id).maybeSingle();
+    if (!pac) return res.status(404).json({ error: 'Paciente no encontrado' });
+    // Si viene de una solicitud autorizada, la marcamos como en curso de servicio
+    if (b.solicitud_id) {
+      await supabase.from('solicitudes_cuidador').update({ estado: 'autorizada' }).eq('id', b.solicitud_id).eq('estado', 'autorizada');
+    }
+    const { data, error } = await supabase.from('jornadas_cuidado').insert({
+      solicitud_id: b.solicitud_id || null, paciente_id: b.paciente_id, cuidador_id: b.cuidador_id || null,
+      jornada: b.jornada, fecha: b.fecha,
+      hora_inicio: b.hora_inicio || HORARIO_JORNADA[b.jornada].split(' - ')[0],
+      hora_fin: b.hora_fin || HORARIO_JORNADA[b.jornada].split(' - ')[1],
+      direccion: pac.direccion || null,
+      actividades: b.actividades ? String(b.actividades).slice(0, 2000) : null,
+      indicaciones: b.indicaciones ? String(b.indicaciones).slice(0, 2000) : null,
+      created_by: req.user.email
+    }).select().single();
+    if (error) {
+      if (/relation .* does not exist/i.test(error.message || '')) return res.status(503).json({ error: 'Falta ejecutar schema-cuidadores.sql' });
+      throw error;
+    }
+    // Avisar al cuidador y a los familiares
+    if (b.cuidador_id) {
+      await supabase.from('notificaciones').insert({
+        destinatario_id: b.cuidador_id, tipo: 'jornada_asignada',
+        mensaje: `Nueva jornada ${b.jornada} el ${b.fecha} para ${pac.nombre} ${pac.apellido}${pac.direccion ? ' en ' + pac.direccion : ''}. Revisa "Mis jornadas".`,
+        datos: { jornada_id: data.id, paciente_id: b.paciente_id }
+      }).then(() => {});
+    }
+    await notifyFamiliares(b.paciente_id, 'cuidador_asignado',
+      `Se programó una jornada ${b.jornada} de cuidador para ${pac.nombre} ${pac.apellido} el ${b.fecha}.`);
+    await notifyAdminsCuidado(`Jornada ${b.jornada} creada para ${pac.nombre} ${pac.apellido} el ${b.fecha}${b.cuidador_id ? ' (cuidador asignado)' : ' (sin cuidador)'}`, { jornada_id: data.id });
+    res.status(201).json({ jornada: data });
+  } catch (e) { console.error('POST jornada:', e); res.status(500).json({ error: 'Error al crear jornada' }); }
+});
+
+app.get('/api/jornadas-cuidado', requireUser, async (req, res) => {
+  try {
+    const admin = isAdmin(req);
+    const rol = req.user?.perfil?.rol;
+    let q = supabase.from('jornadas_cuidado')
+      .select('*, pacientes(nombre, apellido, foto_path, direccion, telefono, cedula), perfiles!jornadas_cuidado_cuidador_id_fkey(nombre, email, profesion, avatar_path)')
+      .order('fecha', { ascending: false }).limit(500);
+    if (admin) {
+      if (req.query.desde) q = q.gte('fecha', req.query.desde);
+      if (req.query.hasta) q = q.lte('fecha', req.query.hasta);
+      if (req.query.cuidador_id) q = q.eq('cuidador_id', req.query.cuidador_id);
+      if (req.query.estado) q = q.eq('estado', req.query.estado);
+    } else if (rol === 'familiar') {
+      const { data: vs } = await supabase.from('vinculos_familiar').select('paciente_id').eq('familiar_id', req.user.id).eq('activo', true);
+      const ids = (vs || []).map((v) => v.paciente_id);
+      if (!ids.length) return res.json({ jornadas: [] });
+      q = q.in('paciente_id', ids);
+      if (req.query.desde) q = q.gte('fecha', req.query.desde);
+      if (req.query.hasta) q = q.lte('fecha', req.query.hasta);
+    } else {
+      q = q.eq('cuidador_id', req.user.id);
+      if (req.query.desde) q = q.gte('fecha', req.query.desde);
+      if (req.query.hasta) q = q.lte('fecha', req.query.hasta);
+    }
+    const { data, error } = await q;
+    if (error) throw error;
+    res.json({ jornadas: data || [], horario: HORARIO_JORNADA });
+  } catch (e) { console.error('GET jornadas:', e); res.status(500).json({ error: 'Error' }); }
+});
+
+// Directivo: editar/asignar/cancelar jornada
+app.patch('/api/jornadas-cuidado/:id', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const b = req.body || {};
+    const { data: j } = await supabase.from('jornadas_cuidado').select('*').eq('id', req.params.id).maybeSingle();
+    if (!j) return res.status(404).json({ error: 'Jornada no encontrada' });
+    if (['finalizada'].includes(j.estado)) return res.status(400).json({ error: 'La jornada ya finalizó' });
+    const update = {};
+    if (b.cuidador_id !== undefined) {
+      const nuevaFecha = b.fecha || j.fecha;
+      if (b.cuidador_id && await jornadaOcupada(b.cuidador_id, nuevaFecha, j.id)) {
+        return res.status(409).json({ error: 'Ese cuidador ya tiene una jornada ese día' });
+      }
+      update.cuidador_id = b.cuidador_id || null;
+      if (update.cuidador_id && update.cuidador_id !== j.cuidador_id) {
+        await supabase.from('notificaciones').insert({
+          destinatario_id: update.cuidador_id, tipo: 'jornada_asignada',
+          mensaje: `Te asignaron una jornada ${j.jornada} el ${j.fecha}. Revisa "Mis jornadas".`,
+          datos: { jornada_id: j.id }
+        }).then(() => {});
+      }
+    }
+    if (b.fecha) update.fecha = b.fecha;
+    if (b.hora_inicio !== undefined) update.hora_inicio = b.hora_inicio || null;
+    if (b.hora_fin !== undefined) update.hora_fin = b.hora_fin || null;
+    if (b.actividades !== undefined) update.actividades = b.actividades ? String(b.actividades).slice(0, 2000) : null;
+    if (b.indicaciones !== undefined) update.indicaciones = b.indicaciones ? String(b.indicaciones).slice(0, 2000) : null;
+    if (b.estado === 'cancelada') update.estado = 'cancelada';
+    update.updated_at = new Date().toISOString();
+    if (!Object.keys(update).length) return res.status(400).json({ error: 'Nada que actualizar' });
+    const { data, error } = await supabase.from('jornadas_cuidado').update(update).eq('id', req.params.id).select().single();
+    if (error) throw error;
+    if (b.estado === 'cancelada') {
+      await notifyFamiliares(j.paciente_id, 'jornada_cancelada', `La jornada de cuidador del ${j.fecha} fue cancelada. La agencia se pondrá en contacto.`);
+    }
+    res.json({ jornada: data });
+  } catch (e) { console.error('PATCH jornada:', e); res.status(500).json({ error: 'Error al actualizar jornada' }); }
+});
+
+// Cuidador inicia su jornada
+app.post('/api/jornadas-cuidado/:id/iniciar', requireUser, async (req, res) => {
+  try {
+    const { lat, lng } = req.body || {};
+    const { data: j } = await supabase.from('jornadas_cuidado').select('*, pacientes(nombre, apellido)').eq('id', req.params.id).maybeSingle();
+    if (!j) return res.status(404).json({ error: 'Jornada no encontrada' });
+    if (!isAdmin(req) && j.cuidador_id !== req.user.id) return res.status(403).json({ error: 'Esta jornada no está asignada a ti' });
+    if (!j.cuidador_id) return res.status(400).json({ error: 'La jornada no tiene cuidador asignado' });
+    if (j.estado !== 'programada') return res.status(400).json({ error: `No se puede iniciar: estado actual "${j.estado}"` });
+    const ahora = new Date().toISOString();
+    const { data, error } = await supabase.from('jornadas_cuidado').update({
+      estado: 'en_atencion', llegada_at: ahora,
+      lat: lat != null ? num(lat) : j.lat, lng: lng != null ? num(lng) : j.lng,
+      updated_at: ahora
+    }).eq('id', j.id).select().single();
+    if (error) throw error;
+    await notifyFamiliares(j.paciente_id, 'cuidador_llego',
+      `El cuidador ${req.user.perfil?.nombre || ''} llegó al domicilio de ${j.pacientes?.nombre || 'su familiar'} y comenzó la jornada ${j.jornada}.`);
+    await notifyAdminsCuidado(`Jornada ${j.jornada} INICIADA por ${req.user.perfil?.nombre || 'cuidador'} para ${j.pacientes?.nombre || ''} ${j.pacientes?.apellido || ''} (${j.fecha})`, { jornada_id: j.id });
+    res.json({ jornada: data });
+  } catch (e) { console.error('POST iniciar:', e); res.status(500).json({ error: 'Error al iniciar jornada' }); }
+});
+
+// Cuidador finaliza jornada con reporte digital
+app.post('/api/jornadas-cuidado/:id/finalizar', requireUser, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const { data: j } = await supabase.from('jornadas_cuidado').select('*, pacientes(nombre, apellido)').eq('id', req.params.id).maybeSingle();
+    if (!j) return res.status(404).json({ error: 'Jornada no encontrada' });
+    if (!isAdmin(req) && j.cuidador_id !== req.user.id) return res.status(403).json({ error: 'Esta jornada no está asignada a ti' });
+    if (j.estado !== 'en_atencion') return res.status(400).json({ error: 'Solo se puede finalizar una jornada en atención' });
+    const ahora = new Date().toISOString();
+    const reporte = {
+      estado_general: b.estado_general ? String(b.estado_general).slice(0, 60) : null,
+      actividades: b.actividades ? String(b.actividades).slice(0, 2000) : null,
+      alimentacion: b.alimentacion ? String(b.alimentacion).slice(0, 1000) : null,
+      movilidad: b.movilidad ? String(b.movilidad).slice(0, 1000) : null,
+      higiene: b.higiene ? String(b.higiene).slice(0, 1000) : null,
+      estado_emocional: b.estado_emocional ? String(b.estado_emocional).slice(0, 1000) : null,
+      incidencias: b.incidencias ? String(b.incidencias).slice(0, 2000) : null,
+      observaciones: b.observaciones ? String(b.observaciones).slice(0, 2000) : null,
+      recomendaciones: b.recomendaciones ? String(b.recomendaciones).slice(0, 2000) : null
+    };
+    if (!Object.values(reporte).some((v) => v && String(v).trim())) {
+      return res.status(400).json({ error: 'Completa al menos un campo del reporte de atención' });
+    }
+    const { data, error } = await supabase.from('jornadas_cuidado').update({
+      estado: 'finalizada', salida_at: ahora, reporte, updated_at: ahora
+    }).eq('id', j.id).select().single();
+    if (error) throw error;
+    await notifyFamiliares(j.paciente_id, 'jornada_finalizada',
+      `La jornada ${j.jornada} de ${j.pacientes?.nombre || 'su familiar'} finalizó. El reporte de atención está disponible en su portal.`);
+    await notifyAdminsCuidado(`Jornada ${j.jornada} FINALIZADA para ${j.pacientes?.nombre || ''} ${j.pacientes?.apellido || ''} — reporte pendiente de revisión`, { jornada_id: j.id });
+    res.json({ jornada: data });
+  } catch (e) { console.error('POST finalizar:', e); res.status(500).json({ error: 'Error al finalizar jornada' }); }
+});
+
 // ---------- Evaluación de desempeño del empleado ----------
 const INDICADORES_EVAL = ['puntualidad', 'cumplimiento_visitas', 'calidad_notas', 'cumplimiento_actividades', 'capacitacion', 'satisfaccion', 'seguimiento_indicaciones'];
 const ETIQUETAS_EVAL = {

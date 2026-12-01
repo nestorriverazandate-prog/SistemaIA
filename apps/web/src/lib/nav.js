@@ -19,7 +19,8 @@ export const NAV = {
       { href: '/visitas', label: 'Visitas', icon: 'clipboard' },
       { href: '/registrar', label: 'Registrar visita', icon: 'edit' },
       { href: '/seguimiento', label: 'Seguimiento', icon: 'trend' },
-      { href: '/mapa', label: 'Mapa en vivo', icon: 'map' }
+      { href: '/mapa', label: 'Mapa en vivo', icon: 'map' },
+      { href: '/cuidadores-gestion', label: 'Cuidadores', icon: 'heart' }
     ]},
     { area: 'Familia', items: [
       { href: '/familiar', label: 'Portal familiar', icon: 'heart' },
@@ -48,7 +49,8 @@ export const NAV = {
       { href: '/agenda', label: 'Mi agenda', icon: 'calendar' },
       { href: '/visitas', label: 'Mis visitas', icon: 'clipboard' },
       { href: '/registrar', label: 'Registrar visita', icon: 'edit' },
-      { href: '/seguimiento', label: 'Seguimiento', icon: 'trend' }
+      { href: '/seguimiento', label: 'Seguimiento', icon: 'trend' },
+      { href: '/cuidadores', label: 'Mis jornadas', icon: 'clock' }
     ]},
     { area: 'Formación', items: [
       { href: '/academia', label: 'Academia', icon: 'cap' },
@@ -64,6 +66,7 @@ export const NAV = {
     { area: 'Mi familia', items: [
       { href: '/familiar', label: 'Portal familiar', icon: 'heart' },
       { href: '/pagos-depositos', label: 'Pagos y depósitos', icon: 'dollar' },
+      { href: '/cuidadores', label: 'Cuidadores', icon: 'heart' },
       { href: '/encuestas', label: 'Encuestas', icon: 'star' },
       { href: '/mensajeria', label: 'Mensajería', icon: 'chat' }
     ]}
