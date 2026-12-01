@@ -6,9 +6,6 @@
  import { rutaNotificacion } from '$lib/notif.js';
  import { env } from '$env/dynamic/public';
  import FotoCamara from '$lib/FotoCamara.svelte';
- import Landing from '$lib/Landing.svelte';
-
- let verAcceso = $state(false); // visitante anónimo → landing; true → login
 
  let user = $state(null); // { email } si hay sesión
  let perfil = $state(null);
@@ -236,7 +233,6 @@
 
  async function logout() {
  setToken(null);
- verAcceso = false;
  if (notifTimer) clearInterval(notifTimer);
  notifTimer = null;
  if (notifEs) { notifEs.close(); notifEs = null; }
@@ -384,8 +380,6 @@
 
  onMount(async () => {
  window.addEventListener('pageshow', onPageShow);
- // Viniendo de un QR de visita, ir directo al login
- if (sessionStorage.getItem('qr_pending')) verAcceso = true;
  // Sesión previa por token
  if (getToken()) {
  try {
@@ -420,9 +414,6 @@
 {#if loading}
  <main class="card center"><p>Cargando…</p></main>
 {:else if !user}
- {#if !verAcceso}
- <Landing onAcceso={() => (verAcceso = true)} />
- {:else}
  <main class="card">
  <img class="logo-login" src="/logo.png" alt="Agencia Gerontológica Integral" />
  <p class="agency-login">Agencia Gerontológica Integral</p>
@@ -496,9 +487,7 @@
  <p class="switch"><a href="#" onclick={(e) =>{ e.preventDefault(); authMode = 'recuperar'; authError = ''; authInfo = ''; }}>¿Olvidaste tu contraseña?</a></p>
  {/if}
  {/if}
- <p class="switch"><a href="#" onclick={(e) =>{ e.preventDefault(); verAcceso = false; authError = ''; authInfo = ''; }}>← Volver al inicio</a></p>
  </main>
- {/if}
 {:else if !perfil}
  <main class="card center"><p class="error">{authError || 'No se pudo cargar tu perfil'}</p><button class="ghost" onclick={logout}>Salir</button></main>
 {:else if perfil.estado === 'pendiente'}
