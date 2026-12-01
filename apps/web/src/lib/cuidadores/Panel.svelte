@@ -92,7 +92,7 @@
   .alerta.done { opacity: .6; border-left-color: #9db8a4; }
   .a-main { flex: 1; min-width: 0; }
   .a-tipo { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: #8a7a4e; margin-left: 6px; }
-  .a-msg { margin: 4px 0; font-size: 13px; color: #24303d; }
+  .a-msg { margin: 4px 0; font-size: 13px; color: #24303d; overflow-wrap: break-word; }
   .a-fecha { font-size: 10.5px; color: #9aa5b1; }
   .a-acc { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
   .sem { font-size: 9.5px; font-weight: 800; text-transform: uppercase; padding: 2px 7px; border-radius: 8px; }

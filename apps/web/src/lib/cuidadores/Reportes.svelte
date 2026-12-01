@@ -89,7 +89,7 @@
   .ri-head b { color: #0d3a5c; font-size: 13.5px; }
   .ri-acc { display: flex; gap: 6px; align-items: center; }
   .rep-det { margin-top: 10px; padding: 12px; background: #f8f6f0; border-radius: 10px; }
-  .small { font-size: 12px; color: #4a5a68; margin: 4px 0; }
+  .small { font-size: 12px; color: #4a5a68; margin: 4px 0; overflow-wrap: break-word; }
   .muted { color: #8a94a0; font-size: 11.5px; }
   .sem { font-size: 10px; font-weight: 800; text-transform: uppercase; padding: 3px 9px; border-radius: 20px; }
   .sem-ok { background: #e5f5ec; color: #14663f; }

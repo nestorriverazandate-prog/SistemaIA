@@ -190,7 +190,7 @@
           <dl class="d-lista">
             <div><dt>Paciente</dt><dd><b>{nomPersona(j.pacientes)}</b>{#if j.pacientes?.zona}<br><span class="muted">Zona {j.pacientes.zona}</span>{/if}</dd></div>
             <div><dt>Dirección</dt><dd>{j.direccion || j.pacientes?.direccion || '—'}{#if j.direccion || j.pacientes?.direccion}<br><a class="link-maps" href="https://www.google.com/maps/search/?api=1&query={encodeURIComponent(j.direccion || j.pacientes?.direccion || '')}" target="_blank" rel="noopener">Cómo llegar ↗</a>{/if}</dd></div>
-            <div><dt>Cuidador</dt><dd>{j.perfiles ? `<b>${nomPersona(j.perfiles)}</b>` : '⚠ Sin asignar'}{#if j.perfiles?.profesion}<br><span class="muted">{j.perfiles.profesion}{j.perfiles.experiencia_anos ? ` · ${j.perfiles.experiencia_anos} años exp.` : ''}</span>{/if}</dd></div>
+            <div><dt>Cuidador</dt><dd>{#if j.perfiles}<b>{nomPersona(j.perfiles)}</b>{:else}⚠ Sin asignar{/if}{#if j.perfiles?.profesion}<br><span class="muted">{j.perfiles.profesion}{j.perfiles.experiencia_anos ? ` · ${j.perfiles.experiencia_anos} años exp.` : ''}</span>{/if}</dd></div>
             <div><dt>Fecha y horario</dt><dd>{fechaCorta(j.fecha)} · {j.hora_inicio || '—'} – {j.hora_fin || '—'}</dd></div>
             <div><dt>Asistencia</dt><dd>Entrada: {j.llegada_at ? `${horaTxt(j.llegada_at)}${atraso != null && atraso > 15 ? ` ⚠ ${atraso} min tarde` : ''}` : 'sin registro'}<br>Salida: {j.salida_at ? horaTxt(j.salida_at) : '—'}</dd></div>
             {#if j.lat && j.lng}<div><dt>Ubicación</dt><dd><a class="link-maps" href="https://www.google.com/maps?q={j.lat},{j.lng}" target="_blank" rel="noopener">Ver en mapa ↗</a></dd></div>{/if}
@@ -291,7 +291,7 @@
   .col-dia { border: 1px solid #eee8d8; border-radius: 10px; min-height: 200px; padding: 6px; background: #fbfaf6; }
   .col-dia.hoy { border-color: #d4af37; }
   .col-head { width: 100%; display: flex; justify-content: space-between; background: none; border: none; cursor: pointer; padding: 4px 2px; font-size: 12px; color: #0d3a5c; }
-  .jcard { display: block; width: 100%; text-align: left; border: 1px solid #e3ddcd; border-radius: 8px; background: #fff; padding: 7px 9px; margin-bottom: 6px; cursor: pointer; font-size: 11.5px; color: #24303d; }
+  .jcard { display: block; width: 100%; text-align: left; border: 1px solid #e3ddcd; border-radius: 8px; background: #fff; padding: 7px 9px; margin-bottom: 6px; cursor: pointer; font-size: 11.5px; color: #24303d; overflow-wrap: break-word; }
   .jcard:hover { border-color: #b8932f; }
   .jcard b { display: block; font-size: 12px; color: #0d3a5c; }
   .jcard span { display: block; font-size: 10.5px; color: #6b7a89; margin-top: 2px; }
@@ -310,7 +310,7 @@
   .d-lista { margin: 0 0 12px; display: flex; flex-direction: column; gap: 7px; }
   .d-lista div { display: flex; gap: 8px; font-size: 12.5px; }
   .d-lista dt { color: #8a94a0; font-weight: 700; font-size: 10.5px; text-transform: uppercase; min-width: 86px; padding-top: 2px; }
-  .d-lista dd { margin: 0; color: #24303d; flex: 1; }
+  .d-lista dd { margin: 0; color: #24303d; flex: 1; min-width: 0; overflow-wrap: break-word; }
   .link-maps { color: #0d5c8a; font-weight: 700; text-decoration: none; font-size: 11.5px; }
   .d-acc { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
   .mini { padding: 5px 10px; border: none; border-radius: 8px; font-size: 11px; font-weight: 700; cursor: pointer; background: #eef5fb; color: #0d5c8a; }

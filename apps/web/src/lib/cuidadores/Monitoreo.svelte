@@ -84,7 +84,7 @@
             <td>{j.perfiles ? nomPersona(j.perfiles) : '⚠ sin asignar'}</td>
             <td>{nomPersona(j.pacientes)}</td>
             <td>{JORNADA_LABEL[j.jornada]}</td>
-            <td>{j.llegada_at ? horaTxt(j.llegada_at) : '<span class="sem sem-bad">sin registro</span>'}</td>
+            <td>{#if j.llegada_at}{horaTxt(j.llegada_at)}{:else}<span class="sem sem-bad">sin registro</span>{/if}</td>
             <td><span class="sem sem-{claseEstado(estadoEfectivo(j))}">{estadoVisual(j)}</span></td>
           </tr>
         {/each}

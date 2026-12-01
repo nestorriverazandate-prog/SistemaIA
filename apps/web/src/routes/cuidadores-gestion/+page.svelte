@@ -230,7 +230,7 @@
         <h2>Pendientes de revisión ({solPendientes.length})</h2>
         {#each solPendientes as s (s.id)}
           <div class="item">
-            <div class="i-head"><strong>{nomPersona(s.pacientes)}</strong><span class="sem warn">{EST_SOL_MAP[s.estado]}</span></div>
+            <div class="i-head"><strong>{nomPersona(s.pacientes)}</strong><span class="sem sem-warn">{EST_SOL_MAP[s.estado]}</span></div>
             <p class="small">{JORNADA_LABEL[s.jornada]} · inicia {s.fecha_inicio} · {s.frecuencia}{s.dias_semana ? ' · ' + s.dias_semana : ''} · por {s.perfiles?.nombre}</p>
             {#if s.necesidades}<p class="small"><b>Necesidades:</b> {s.necesidades}</p>{/if}
             {#if s.nivel_dependencia}<p class="small"><b>Dependencia:</b> {s.nivel_dependencia}</p>{/if}
@@ -249,7 +249,7 @@
         <h2>Cotizadas — por autorizar ({solCoti.length})</h2>
         {#each solCoti as s (s.id)}
           <div class="item">
-            <div class="i-head"><strong>{nomPersona(s.pacientes)}</strong><span class="sem warn">{dinero(s.cotizacion)}</span></div>
+            <div class="i-head"><strong>{nomPersona(s.pacientes)}</strong><span class="sem sem-warn">{dinero(s.cotizacion)}</span></div>
             <p class="small">{JORNADA_LABEL[s.jornada]} · {s.frecuencia} · por {s.perfiles?.nombre}</p>
             {#if s.cotizacion_detalle}<p class="small"><b>Cotización:</b> {s.cotizacion_detalle}{s.cuidador_cotizado?.nombre ? ` · Cuidador: ${s.cuidador_cotizado.nombre}` : ''}</p>{/if}
             <div class="acciones">
@@ -265,7 +265,7 @@
         <h2>Autorizadas ({solAutorizadas.length})</h2>
         {#each solAutorizadas as s (s.id)}
           <div class="item">
-            <div class="i-head"><strong>{nomPersona(s.pacientes)}</strong><span class="sem ok">Autorizada{s.cotizacion ? ' · ' + dinero(s.cotizacion) : ''}</span></div>
+            <div class="i-head"><strong>{nomPersona(s.pacientes)}</strong><span class="sem sem-ok">Autorizada{s.cotizacion ? ' · ' + dinero(s.cotizacion) : ''}</span></div>
             <p class="small">{JORNADA_LABEL[s.jornada]} · inicia {s.fecha_inicio} · {s.frecuencia} · por {s.perfiles?.nombre}{s.cotizacion_cuidador_id ? ' · cuidador ofrecido: ' + (cuidadores.find((c) => c.id === s.cotizacion_cuidador_id)?.nombre || '—') : ''}</p>
             <div class="acciones">
               <button class="mini" onclick={() => programarDesde(s)}>+ Programar jornada</button>
@@ -278,7 +278,7 @@
         <section class="card">
           <h2>Cerradas ({solCerradas.length})</h2>
           {#each solCerradas.slice(0, 15) as s (s.id)}
-            <div class="item done"><div class="i-head"><strong>{nomPersona(s.pacientes)}</strong><span class="sem bad">{EST_SOL_MAP[s.estado]}</span></div><p class="small muted">{s.jornada} · {s.motivo_rechazo || ''}</p></div>
+            <div class="item done"><div class="i-head"><strong>{nomPersona(s.pacientes)}</strong><span class="sem sem-bad">{EST_SOL_MAP[s.estado]}</span></div><p class="small muted">{s.jornada} · {s.motivo_rechazo || ''}</p></div>
           {/each}
         </section>
       {/if}
@@ -406,13 +406,14 @@
   .card h2 { margin: 0 0 14px; font-size: 15px; color: #0d3a5c; }
   .center { text-align: center; padding: 50px 20px; color: #4a5a68; }
   .muted { color: #8a94a0; font-size: 12px; }
-  .small { font-size: 12.5px; color: #4a5a68; margin: 4px 0; }
+  .small { font-size: 12.5px; color: #4a5a68; margin: 4px 0; overflow-wrap: break-word; }
   .tabs { display: flex; gap: 6px; margin-bottom: 18px; flex-wrap: wrap; }
   .tab { padding: 9px 16px; border: 1px solid #e3ddcd; background: #fff; border-radius: 10px; font-size: 13px; font-weight: 700; color: #4a5a68; cursor: pointer; }
   .tab.on { background: #0d3a5c; color: #fff; border-color: #0d3a5c; }
   .item { border: 1px solid #eee8d8; border-radius: 12px; padding: 14px; margin-bottom: 10px; }
   .item.done { opacity: .65; }
   .i-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; color: #0d3a5c; margin-bottom: 4px; flex-wrap: wrap; }
+  .i-head strong { min-width: 0; overflow-wrap: break-word; }
   .sem { font-size: 10.5px; font-weight: 800; text-transform: uppercase; padding: 3px 9px; border-radius: 20px; white-space: nowrap; }
   .sem-ok { background: #e5f5ec; color: #14663f; }
   .sem-warn { background: #fdf3e0; color: #8a5a10; }
