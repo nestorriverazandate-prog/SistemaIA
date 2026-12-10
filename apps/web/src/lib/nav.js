@@ -10,6 +10,7 @@ export const NAV = {
     { area: 'Gestión de pacientes', items: [
       { href: '/pacientes', label: 'Pacientes', icon: 'users' },
       { href: '/expediente', label: 'Expediente 360°', icon: 'folder' },
+      { href: '/ece', label: 'Expediente clínico NOM-024-SSA3-2012', icon: 'doc' },
       { href: '/semaforo', label: 'Semáforo de riesgo', icon: 'gauge' },
       { href: '/paquetes', label: 'Paquetes y cobros', icon: 'box' },
       { href: '/constancia', label: 'Constancias', icon: 'doc' }
@@ -42,9 +43,12 @@ export const NAV = {
     ]}
   ],
   staff: [
+    { area: 'Gestión de pacientes', items: [
+      { href: '/mis-pacientes', label: 'Mis pacientes', icon: 'users' },
+      { href: '/ece', label: 'Expediente clínico NOM-024-SSA3-2012', icon: 'doc' }
+    ]},
     { area: 'Mi trabajo', items: [
       { href: '/', label: 'Mi panel', icon: 'home' },
-      { href: '/mis-pacientes', label: 'Mis pacientes', icon: 'users' },
       { href: '/mapa-pacientes', label: 'Mapa de pacientes', icon: 'map' },
       { href: '/agenda', label: 'Mi agenda', icon: 'calendar' },
       { href: '/visitas', label: 'Mis visitas', icon: 'clipboard' },

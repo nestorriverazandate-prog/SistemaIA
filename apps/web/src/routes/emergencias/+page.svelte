@@ -175,7 +175,7 @@
   });
   function onResize() { map?.invalidateSize(); }
   onDestroy(() => {
-    window.removeEventListener('resize', onResize);
+    if (typeof window !== 'undefined') window.removeEventListener('resize', onResize);
     if (pollTimer) clearInterval(pollTimer);
     if (es) es.close();
     if (map) map.remove();

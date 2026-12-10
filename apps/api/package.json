@@ -19,6 +19,7 @@
     "googleapis": "^144.0.0",
     "jsonwebtoken": "^9.0.2",
     "nodemailer": "^10.5.0",
+    "pdfkit": "^0.21.0",
     "twilio": "^6.3.1"
   }
 }

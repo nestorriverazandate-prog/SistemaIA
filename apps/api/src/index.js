@@ -19,6 +19,7 @@ import twilio from 'twilio';
 import { readFileSync, existsSync } from 'node:fs';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { resolveMx } from 'node:dns/promises';
+import { registerEceRoutes } from './ece.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -663,9 +664,11 @@ app.get('/api/perfiles/:id/historial', requireUser, async (req, res) => {
 });
 
 // ---------- Pacientes ----------
-const PATIENT_FIELDS = ['nombre', 'apellido', 'cedula', 'telefono', 'email', 'direccion', 'tipo_servicio', 'descripcion', 'fecha_solicitud', 'fecha_inicio', 'fecha_termino', 'contacto_emergencia', 'telefono_emergencia', 'qr_token', 'paquete_id', 'frecuencia_visitas', 'profesional_asignado', 'diagnostico', 'antecedentes', 'objetivos', 'plan_atencion', 'zona'];
+const PATIENT_FIELDS = ['nombre', 'apellido', 'cedula', 'telefono', 'email', 'direccion', 'tipo_servicio', 'descripcion', 'fecha_solicitud', 'fecha_inicio', 'fecha_termino', 'contacto_emergencia', 'telefono_emergencia', 'qr_token', 'paquete_id', 'frecuencia_visitas', 'profesional_asignado', 'diagnostico', 'antecedentes', 'objetivos', 'plan_atencion', 'zona',
+  // Identificación clínica NOM-024 (columnas del schema-ece.sql)
+  'fecha_nacimiento', 'sexo', 'curp', 'grupo_sanguineo', 'alergias'];
 // Columnas opcionales: si la BD aún no las tiene, se reintenta sin ellas
-const PATIENT_OPTIONALES = ['fecha_inicio', 'fecha_termino', 'contacto_emergencia', 'telefono_emergencia', 'paquete_id', 'frecuencia_visitas', 'profesional_asignado', 'diagnostico', 'antecedentes', 'objetivos', 'plan_atencion', 'zona'];
+const PATIENT_OPTIONALES = ['fecha_inicio', 'fecha_termino', 'contacto_emergencia', 'telefono_emergencia', 'paquete_id', 'frecuencia_visitas', 'profesional_asignado', 'diagnostico', 'antecedentes', 'objetivos', 'plan_atencion', 'zona', 'fecha_nacimiento', 'sexo', 'curp', 'grupo_sanguineo', 'alergias'];
 // Campos de fecha: '' del formulario se guarda como null
 const CAMPOS_FECHA = new Set(['fecha_solicitud', 'fecha_inicio', 'fecha_termino', 'fecha_contratacion', 'fecha_nacimiento']);
 
@@ -6411,6 +6414,9 @@ app.post('/api/chat/reportar', requireUser, async (req, res) => {
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: 'Error' }); }
 });
+
+// ---------- Módulo ECE: Expediente Clínico Electrónico (NOM-024-SSA3-2012) ----------
+registerEceRoutes(app, { supabase, supabaseAuth, requireUser, isAdmin });
 
 export default app;
 

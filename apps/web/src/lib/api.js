@@ -214,7 +214,53 @@ export const api = {
   cuidadoresFinanzas: (params = '') => request(`/api/cuidadores/finanzas${params}`),
   alertasCuidadoSync: () => request('/api/cuidadores/alertas/sync', { method: 'POST' }),
   alertasCuidado: () => request('/api/cuidadores/alertas'),
-  actualizarAlertaCuidado: (id, accion) => request(`/api/alertas-cuidado/${id}`, { method: 'PATCH', body: JSON.stringify({ accion }) })
+  actualizarAlertaCuidado: (id, accion) => request(`/api/alertas-cuidado/${id}`, { method: 'PATCH', body: JSON.stringify({ accion }) }),
+  // ===== ECE — Expediente Clínico Electrónico (NOM-024-SSA3-2012) =====
+  eceCatalogos: () => request('/api/ece/catalogos'),
+  ecePanel: () => request('/api/ece/panel'),
+  eceResumen: (id) => request(`/api/ece/pacientes/${id}/resumen`),
+  eceExpediente: (id) => request(`/api/ece/pacientes/${id}/expediente`),
+  eceCrearRegistro: (body) => request('/api/ece/registros', { method: 'POST', body: JSON.stringify(body) }),
+  eceEditarRegistro: (id, body) => request(`/api/ece/registros/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  eceEliminarRegistro: (id) => request(`/api/ece/registros/${id}`, { method: 'DELETE' }),
+  eceFinalizarRegistro: (id, password) => request(`/api/ece/registros/${id}/finalizar`, { method: 'POST', body: JSON.stringify({ password }) }),
+  eceAnularRegistro: (id, motivo) => request(`/api/ece/registros/${id}/anular`, { method: 'POST', body: JSON.stringify({ motivo }) }),
+  eceAdenda: (id, body) => request(`/api/ece/registros/${id}/adenda`, { method: 'POST', body: JSON.stringify(body) }),
+  eceVersionRegistro: (id) => request(`/api/ece/registros/${id}/version`, { method: 'POST' }),
+  eceValoraciones: (pacienteId) => request(`/api/ece/valoraciones?paciente_id=${pacienteId}`),
+  eceCrearValoracion: (body) => request('/api/ece/valoraciones', { method: 'POST', body: JSON.stringify(body) }),
+  eceEditarValoracion: (id, body) => request(`/api/ece/valoraciones/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  eceFinalizarValoracion: (id, password) => request(`/api/ece/valoraciones/${id}/finalizar`, { method: 'POST', body: JSON.stringify({ password }) }),
+  eceVersionValoracion: (id) => request(`/api/ece/valoraciones/${id}/version`, { method: 'POST' }),
+  ecePlanes: (pacienteId) => request(`/api/ece/planes?paciente_id=${pacienteId}`),
+  eceCrearPlan: (body) => request('/api/ece/planes', { method: 'POST', body: JSON.stringify(body) }),
+  eceEditarPlan: (id, body) => request(`/api/ece/planes/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  eceDocumentos: (pacienteId) => request(`/api/ece/documentos?paciente_id=${pacienteId}`),
+  eceCrearDocumento: (body) => request('/api/ece/documentos', { method: 'POST', body: JSON.stringify(body) }),
+  eceAuditoria: (params = '') => request(`/api/ece/auditoria${params}`),
+  eceSubirArchivo: (pacienteId, dataUrl, nombre) => request('/api/ece/archivos', { method: 'POST', body: JSON.stringify({ paciente_id: pacienteId, data: dataUrl, nombre_archivo: nombre }) }),
+  eceArchivoUrl: (path) => request(`/api/ece/archivos/url?path=${encodeURIComponent(path)}`),
+  eceMatriz: () => request('/api/ece/matriz'),
+  eceCrearMatriz: (body) => request('/api/ece/matriz', { method: 'POST', body: JSON.stringify(body) }),
+  eceEditarMatriz: (id, body) => request(`/api/ece/matriz/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  async eceDescargar(path, fallbackName) {
+    const headers = {};
+    const token = getToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(`${API}${path}`, { headers });
+    if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || `Error ${res.status}`); }
+    const blob = await res.blob();
+    const dispo = res.headers.get('Content-Disposition') || '';
+    const nombre = /filename="?([^";]+)/.exec(dispo)?.[1] || fallbackName;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = nombre; a.click();
+    URL.revokeObjectURL(url);
+    return nombre;
+  },
+  ecePdf: (docId) => api.eceDescargar(`/api/ece/documentos/${docId}/pdf`, `documento-${docId}.pdf`),
+  eceExportar: (pacienteId, folio) => api.eceDescargar(`/api/ece/pacientes/${pacienteId}/exportar`, `ece-${folio || pacienteId}.json`),
+  eceFhir: (pacienteId, folio) => api.eceDescargar(`/api/ece/pacientes/${pacienteId}/fhir`, `ece-${folio || pacienteId}-fhir.json`)
 };
 
 async function requestBlob(path) {
