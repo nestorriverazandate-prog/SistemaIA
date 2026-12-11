@@ -6,6 +6,8 @@
  let perfil = $state(null);
  let loading = $state(true);
  let exp = $state(null);
+ let pacientes = $state([]);
+ let buscarPaciente = $state('');
  let error = $state('');
  let msg = $state('');
  let plan = $state('');
@@ -31,7 +33,13 @@
  async function cargar() {
   try {
    const id = new URLSearchParams(window.location.search).get('id');
-   if (!id) { error = 'Falta el paciente'; return; }
+   if (!id) {
+    // Sin paciente en la URL: mostrar selector
+    const r = perfil?.rol === 'admin' ? await api.pacientes() : await api.misPacientes();
+    pacientes = r.pacientes || [];
+    return;
+   }
+   pacientes = [];
    const exped = await api.expedientePaciente(id);
    exp = exped;
    plan = exped.paciente.plan_atencion || '';
@@ -114,12 +122,25 @@
 
 {#if loading}
  <main class="card center"><p>Cargando…</p></main>
-{:else if !perfil || !exp}
+{:else if !perfil || (!exp && pacientes.length === 0)}
  <main class="card center">
   {#if error}<p class="error">{error}</p>{/if}
   <h1>Expediente no disponible</h1>
   <p class="muted">No tienes acceso a este expediente o no existe.</p>
   <a class="ghost link" href="/">Volver</a>
+ </main>
+{:else if !exp}
+ <main class="card selector">
+  <h1>Expediente 360°</h1>
+  <p class="muted">Selecciona el paciente para abrir su expediente completo.</p>
+  <input class="buscar" type="search" placeholder="Buscar por nombre…" bind:value={buscarPaciente} />
+  <ul class="lista-pac">
+   {#each pacientes.filter((p) => !buscarPaciente || `${p.nombre} ${p.apellido}`.toLowerCase().includes(buscarPaciente.toLowerCase())) as p (p.id)}
+    <li><a href="/expediente?id={p.id}">{p.nombre} {p.apellido}<span>{p.tipo_servicio || p.estado || ''}</span></a></li>
+   {:else}
+    <li class="vacio">Sin pacientes{perfil?.rol === 'admin' ? '' : ' asignados'}</li>
+   {/each}
+  </ul>
  </main>
 {:else}
 <header>
@@ -340,4 +361,13 @@ th, td { text-align: left; padding: .45rem .4rem; border-bottom: 1px solid oklch
 button { padding:.5rem .9rem; border: 0; border-radius: 8px; background: oklch(0.42 0.068 218); color: #f2eee2; font-weight: 600; cursor: pointer; }
 button.mini { padding:.3rem .7rem; font-size:.78rem; }
 button.ghost { background: transparent; color: inherit; border: 1px solid oklch(0.55 0.05 222); }
+.selector { max-width: 560px; margin: 3rem auto; }
+.selector h1 { margin-top: 0; }
+.buscar { width: 100%; padding: .6rem .8rem; border: 1px solid oklch(0.86 0.02 85); border-radius: 8px; font: inherit; margin-bottom: .8rem; box-sizing: border-box; }
+.lista-pac { list-style: none; margin: 0; padding: 0; max-height: 55vh; overflow-y: auto; }
+.lista-pac li { border-bottom: 1px solid oklch(0.93 0.025 140); }
+.lista-pac li.vacio { text-align: center; color: oklch(0.55 0.03 225); padding: 1.2rem; }
+.lista-pac a { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .6rem .4rem; color: inherit; text-decoration: none; font-size: .9rem; }
+.lista-pac a:hover { background: oklch(0.96 0.02 140); border-radius: 6px; }
+.lista-pac a span { font-size: .75rem; color: oklch(0.55 0.03 225); }
 </style>
