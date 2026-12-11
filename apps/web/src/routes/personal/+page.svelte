@@ -35,6 +35,7 @@
  let dirFoto = $state('');
  let camVisible = $state(false);
  let departamentos = $state([]);
+ let cfgInstitucion = $state(null);
 
  const DIR_CAMPOS = {
  personal: [
@@ -77,12 +78,14 @@
 
  async function cargarDirectorio() {
  try {
- const [r, d] = await Promise.all([
+ const [r, d, c] = await Promise.all([
  api.directorio(),
- api.departamentos().catch(() => ({ departamentos: [] }))
+ api.departamentos().catch(() => ({ departamentos: [] })),
+ api.configuracion().catch(() => ({ configuracion: null }))
  ]);
  directorio = r.trabajadores || [];
  departamentos = (d.departamentos || []).filter((x) => x.activo);
+ cfgInstitucion = c.configuracion || null;
  } catch { /* silencioso */ }
  }
  function abrirExpediente(t) {
@@ -128,6 +131,8 @@
   if (!t) return;
   const w = window.open('', '_blank', 'width=640,height=820');
   const foto = dirFoto || '';
+  const agencia = cfgInstitucion?.nombre_agencia || 'Agencia Gerontológica Integral';
+  const datosInst = [cfgInstitucion?.razon_social, cfgInstitucion?.direccion, [cfgInstitucion?.telefono, cfgInstitucion?.email].filter(Boolean).join(' · ')].filter(Boolean).join('<br/>');
   w.document.write(`<html><head><title>Credencial — ${t.nombre || t.email}</title><style>
    body{font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f4f1e8}
    .cred{width:340px;background:#fff;border-radius:18px;overflow:hidden;box-shadow:0 8px 30px rgba(0,0,0,.18);border:1px solid #d8d2c0}
@@ -149,7 +154,7 @@
    <div class="cred-top"></div>
    <div class="cred-body">
     <img class="logo" src="${window.location.origin}/logo.png" alt="Agencia Gerontológica Integral"/>
-    <div class="agencia">Agencia Gerontológica Integral</div>
+    <div class="agencia">${agencia}</div>
     ${foto ? `<img class="cred-foto" src="${foto}" alt=""/>` : '<div class="cred-foto vacio"></div>'}
     <div class="nombre">${t.nombre || '—'}</div>
     <div class="rol">${t.puesto || t.profesion || 'Personal'}${t.especialidad ? ' · ' + t.especialidad : ''}</div>
@@ -159,7 +164,7 @@
      <b>Especialidad:</b> ${t.especialidad || '—'}<br/>
      <b>Puesto:</b> ${t.puesto || '—'}<br/>
      <b>Estado:</b> ${estadoLaboralDe(t)}<br/>
-     <b>Vigencia:</b> ${t.fecha_contratacion ? String(t.fecha_contratacion).slice(0, 10) : '—'}
+     <b>Vigencia:</b> ${t.fecha_contratacion ? String(t.fecha_contratacion).slice(0, 10) : '—'}${datosInst ? `<br/>${datosInst}` : ''}
     </div>
    </div>
    <div class="cred-bot">CREDENCIAL DE PERSONAL — USO INTERNO</div>

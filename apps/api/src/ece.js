@@ -132,6 +132,22 @@ export function registerEceRoutes(app, { supabase, supabaseAuth, requireUser, is
   const ipDe = (req) =>
     (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.ip || null;
 
+  // Datos institucionales (config_institucion) con caché de 5 min;
+  // si la tabla aún no existe, usa el nombre por defecto
+  let cfgCache = { ts: 0, data: null };
+  async function configInstitucion() {
+    if (Date.now() - cfgCache.ts < 5 * 60 * 1000 && cfgCache.data !== undefined) return cfgCache.data;
+    try {
+      const { data } = await supabase.from('config_institucion').select('*').eq('id', true).maybeSingle();
+      cfgCache = { ts: Date.now(), data: data || {} };
+    } catch { cfgCache = { ts: Date.now(), data: {} }; }
+    return cfgCache.data;
+  }
+  const nombreAgencia = (cfg) => cfg?.nombre_agencia || 'Agencia Gerontológica Integral';
+  const datosInstitucionPdf = (cfg) =>
+    [cfg?.razon_social, cfg?.direccion, [cfg?.telefono, cfg?.email].filter(Boolean).join(' · ')]
+      .filter(Boolean).join('  |  ');
+
   async function auditar(req, accion, datos = {}) {
     try {
       await supabase.from('ece_auditoria').insert({
@@ -796,7 +812,10 @@ export function registerEceRoutes(app, { supabase, supabaseAuth, requireUser, is
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="${doc.tipo}-${(pac.nombre || 'paciente').toString().replace(/\s+/g, '_')}.pdf"`);
       pdf.pipe(res);
-      pdf.fontSize(14).font('Helvetica-Bold').text('Agencia Gerontológica Integral', { align: 'center' });
+      const cfg = await configInstitucion();
+      pdf.fontSize(14).font('Helvetica-Bold').text(nombreAgencia(cfg), { align: 'center' });
+      const inst = datosInstitucionPdf(cfg);
+      if (inst) pdf.fontSize(8).font('Helvetica').text(inst, { align: 'center' });
       pdf.fontSize(10).font('Helvetica').text('Expediente Clínico Electrónico — NOM-024-SSA3-2012', { align: 'center' });
       pdf.moveDown();
       pdf.fontSize(12).font('Helvetica-Bold').text(doc.titulo, { align: 'center' });
@@ -877,7 +896,7 @@ export function registerEceRoutes(app, { supabase, supabaseAuth, requireUser, is
       const entry = (resource) => ({ resource });
       const bundle = {
         resourceType: 'Bundle', type: 'collection',
-        meta: { lastUpdated: new Date().toISOString(), source: 'Agencia Gerontológica Integral — ECE NOM-024' },
+        meta: { lastUpdated: new Date().toISOString(), source: `${nombreAgencia(await configInstitucion())} — ECE NOM-024` },
         entry: [entry({
           resourceType: 'Patient',
           identifier: [{ system: 'urn:agi:expediente', value: expediente.folio }],

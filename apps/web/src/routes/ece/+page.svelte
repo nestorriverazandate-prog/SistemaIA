@@ -7,6 +7,7 @@
  let loading = $state(true);
  let pacientes = $state([]);
  let catalogos = $state(null);
+ let cfgInstitucion = $state(null);
  let exp = $state(null);
  let error = $state('');
  let msg = $state('');
@@ -365,7 +366,7 @@
   <style>body{font-family:system-ui,sans-serif;margin:2rem;color:#222}h1{font-size:1.2rem}h2{font-size:1rem;margin-top:1.4rem}
   table{border-collapse:collapse;width:100%;font-size:.8rem}td,th{border:1px solid #ccc;padding:.35rem;text-align:left}
   .meta{font-size:.85rem;color:#444}.pie{margin-top:2rem;font-size:.7rem;color:#666;border-top:1px solid #ccc;padding-top:.5rem}</style></head><body>
-  <h1>Agencia Gerontológica Integral — Historia clínica</h1>
+  <h1>${cfgInstitucion?.nombre_agencia || 'Agencia Gerontológica Integral'} — Historia clínica</h1>
   <p class="meta">Folio: <strong>${exp.expediente?.folio || '—'}</strong> · Generado: ${new Date().toLocaleString('es-MX')}</p>
   <h2>Paciente</h2><p class="meta">${p.nombre} ${p.apellido} · Nacimiento: ${fmtFecha(p.fecha_nacimiento)} · Sexo: ${p.sexo || '—'} · CURP: ${p.curp || '—'}<br/>
   Tel: ${p.telefono || '—'} · ${p.direccion || ''}</p>
@@ -395,6 +396,7 @@
    if (!['admin', 'staff', 'cuidador'].includes(perfil?.rol)) { loading = false; return; }
    const q = new URLSearchParams(window.location.search);
    vista = q.get('vista') || 'panel';
+   api.configuracion().then((r) => { cfgInstitucion = r.configuracion; }).catch(() => {});
    await Promise.all([cargarPacientes(), cargarCatalogos()]);
    if (vista === 'panel') await cargarPanel();
    if (vista === 'auditoria') await cargarAuditoriaGlobal();

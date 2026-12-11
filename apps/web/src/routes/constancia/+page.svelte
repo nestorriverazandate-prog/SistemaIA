@@ -5,11 +5,14 @@
   let folio = '';
   let constancia = $state(null);
   let perfil = $state(null);
+  let cfg = $state(null);
   let loading = $state(true);
   let error = $state('');
+  const nombreAgencia = $derived(cfg?.nombre_agencia || 'Agencia Gerontológica Multidisciplinaria');
 
   onMount(async () => {
     folio = new URLSearchParams(location.search).get('f') || '';
+    api.configuracion().then((r) => { cfg = r.configuracion; }).catch(() => {});
     try {
       const me = await api.raw('/api/me');
       perfil = me.user?.perfil || me.user?.perfil;
@@ -39,7 +42,7 @@
   <div class="constancia">
     <div class="head">
       <img src="/logo.png" alt="AGI" />
-      <div><h1>Agencia Gerontológica Multidisciplinaria</h1><h2>Academia de Profesionales Gerontológicos</h2></div>
+      <div><h1>{nombreAgencia}</h1><h2>Academia de Profesionales Gerontológicos</h2></div>
     </div>
     <h3 class="titulo">CONSTANCIA DE CAPACITACIÓN</h3>
     <p class="texto">Se hace constar que</p>

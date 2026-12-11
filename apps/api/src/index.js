@@ -593,7 +593,8 @@ app.get('/api/perfiles/:id/foto', requireUser, async (req, res) => {
 
 // ---------- Directorio del personal (solo directivo) ----------
 app.get('/api/directorio', requireUser, async (req, res) => {
-  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo puede ver el directorio' });
+  const esCoord = esCoordinador(req);
+  if (!isAdmin(req) && !esCoord) return res.status(403).json({ error: 'Solo el directivo puede ver el directorio' });
   try {
     const { data, error } = await supabase
       .from('perfiles')
@@ -601,8 +602,13 @@ app.get('/api/directorio', requireUser, async (req, res) => {
       .neq('rol', 'admin')
       .order('nombre');
     if (error) throw error;
+    // Coordinador: solo el personal de su departamento
+    const dep = req.user?.perfil?.departamento_id;
+    const filtrados = esCoord
+      ? (data || []).filter((t) => t.id === req.user.id || (dep && t.departamento_id === dep))
+      : (data || []);
     const authMap = await authUsersMap();
-    const trabajadores = (data || []).map((t) => ({
+    const trabajadores = filtrados.map((t) => ({
       ...t,
       avatar_url: authMap.get(t.id)?.avatar_url || null
     }));
@@ -813,10 +819,12 @@ app.get('/api/pacientes', requireUser, async (req, res) => {
       .order('created_at', { ascending: false })
       .limit(500);
     if (error) throw error;
-    // El empleado solo ve pacientes que tiene asignados en visitas vigentes
+    // El empleado solo ve pacientes que tiene asignados en visitas vigentes;
+    // el coordinador, los de los trabajadores de su departamento
     if (!isAdmin(req)) {
+      const trabajadorIds = esCoordinador(req) ? await idsDepartamento(req) : [req.user.id];
       const { data: misVisitas } = await supabase
-        .from('visitas').select('paciente_id, estado').eq('trabajador_id', req.user.id);
+        .from('visitas').select('paciente_id, estado').in('trabajador_id', trabajadorIds);
       const ids = new Set((misVisitas || []).filter((v) => !['cancelada', 'no_show'].includes(v.estado)).map((v) => v.paciente_id));
       return res.json({ pacientes: (data || []).filter((p) => ids.has(p.id)) });
     }
@@ -874,13 +882,15 @@ app.get('/api/mis-pacientes', requireUser, async (req, res) => {
     if (isAdmin(req)) return res.status(403).json({ error: 'Usa el directorio de pacientes' });
     if (!['staff', 'cuidador', 'coordinador', 'familiar'].includes(req.user?.perfil?.rol)) return res.status(403).json({ error: 'Solo personal empleado' });
     if (req.user?.perfil?.estado && req.user.perfil.estado !== 'aprobado') return res.status(403).json({ error: 'Cuenta pendiente de aprobación' });
-    const { data: vs } = await supabase.from('visitas').select('paciente_id, estado').eq('trabajador_id', req.user.id);
+    // Coordinador: pacientes de los trabajadores de su departamento
+    const trabajadorIds = esCoordinador(req) ? await idsDepartamento(req) : [req.user.id];
+    const { data: vs } = await supabase.from('visitas').select('paciente_id, estado').in('trabajador_id', trabajadorIds);
     const ids = [...new Set((vs || []).filter((v) => !['cancelada', 'no_show'].includes(v.estado)).map((v) => v.paciente_id).filter(Boolean))];
     if (!ids.length) return res.json({ pacientes: [] });
     const [{ data: pacs }, { data: paquetes }, { data: proxVisitas }] = await Promise.all([
       supadeStrictPacientes(ids),
       supabase.from('paquetes').select('id, nombre, precio, servicios, duracion_min').eq('activo', true),
-      supabase.from('visitas').select('id, paciente_id, fecha, hora_programada, estado').in('paciente_id', ids).eq('trabajador_id', req.user.id).gte('fecha', new Date().toISOString().slice(0, 10)).in('estado', ['programada', 'en_curso']).order('fecha').order('hora_programada').limit(200)
+      supabase.from('visitas').select('id, paciente_id, fecha, hora_programada, estado').in('paciente_id', ids).in('trabajador_id', trabajadorIds).gte('fecha', new Date().toISOString().slice(0, 10)).in('estado', ['programada', 'en_curso']).order('fecha').order('hora_programada').limit(200)
     ]);
     const proxPorPac = {};
     for (const v of proxVisitas || []) if (!proxPorPac[v.paciente_id]) proxPorPac[v.paciente_id] = v;
@@ -1145,11 +1155,16 @@ app.get('/api/trabajadores', requireUser, async (req, res) => {
       .order('nombre');
     if (error) throw error;
     const authMap = await authUsersMap();
-    const trabajadores = (data || []).map((t) => ({
+    let lista = (data || []).map((t) => ({
       ...t,
       avatar_url: authMap.get(t.id)?.avatar_url || null
     }));
-    res.json({ trabajadores });
+    // Coordinador: solo trabajadores de su departamento
+    if (esCoordinador(req)) {
+      const depIds = new Set(await idsDepartamento(req));
+      lista = lista.filter((t) => depIds.has(t.id));
+    }
+    res.json({ trabajadores: lista });
   } catch (e) {
     console.error('GET trabajadores:', e);
     res.status(500).json({ error: 'Error al obtener trabajadores' });
@@ -1159,6 +1174,26 @@ app.get('/api/trabajadores', requireUser, async (req, res) => {
 function puedeVerTodas(req) {
   const rol = req.user?.perfil?.rol;
   return isAdmin(req) || rol === 'staff' || rol === 'coordinador';
+}
+
+const esCoordinador = (req) => req.user?.perfil?.rol === 'coordinador' && !isAdmin(req);
+
+// IDs de perfiles del mismo departamento del coordinador (incluye al propio)
+async function idsDepartamento(req) {
+  const dep = req.user?.perfil?.departamento_id;
+  if (!dep) return [req.user.id];
+  const { data } = await supabase.from('perfiles').select('id').eq('departamento_id', dep);
+  const ids = new Set((data || []).map((p) => p.id));
+  ids.add(req.user.id);
+  return [...ids];
+}
+
+// Coordinador solo gestiona visitas de trabajadores de su departamento;
+// staff y admin tienen alcance completo
+async function puedeGestionarVisita(req, v) {
+  if (v.trabajador_id === req.user.id || isAdmin(req) || req.user?.perfil?.rol === 'staff') return true;
+  if (esCoordinador(req)) return (await idsDepartamento(req)).includes(v.trabajador_id);
+  return false;
 }
 
 // Un trabajador suspendido/inactivo no puede recibir visitas nuevas
@@ -1245,7 +1280,8 @@ app.get('/api/visitas', requireUser, async (req, res) => {
     if (req.query.desde) q = q.gte('fecha', req.query.desde);
     if (req.query.hasta) q = q.lte('fecha', req.query.hasta);
     if (req.query.estado) q = q.eq('estado', req.query.estado);
-    if (!puedeVerTodas(req)) q = q.eq('trabajador_id', req.user.id);
+    if (esCoordinador(req)) q = q.in('trabajador_id', await idsDepartamento(req));
+    else if (!puedeVerTodas(req)) q = q.eq('trabajador_id', req.user.id);
     else if (req.query.trabajador_id) q = q.eq('trabajador_id', req.query.trabajador_id);
     const { data, error } = await q;
     if (error) throw error;
@@ -1273,27 +1309,31 @@ app.patch('/api/visitas/:id', requireUser, async (req, res) => {
     const { data: v } = await supabase.from('visitas').select('*').eq('id', req.params.id).maybeSingle();
     if (!v) return res.status(404).json({ error: 'Visita no encontrada' });
     const esPropia = v.trabajador_id === req.user.id;
-    if (!esPropia && !puedeVerTodas(req)) return res.status(403).json({ error: 'Sin permiso' });
+    const gestion = await puedeGestionarVisita(req, v);
+    if (!gestion) return res.status(403).json({ error: 'Sin permiso' });
 
     const { estado, hora_programada, trabajador_id, duracion_estimada_min, trabajador_estado, salida_manual, fecha, disciplina } = req.body || {};
     const update = {};
     // Corrección del directivo: registrar salida olvidada (queda evidencia en eventos)
-    if (salida_manual && puedeVerTodas(req)) {
+    if (salida_manual && gestion) {
       const f = new Date(salida_manual);
       if (isNaN(f)) return res.status(400).json({ error: 'Fecha de salida inválida' });
       update.salida_at = f.toISOString();
       if (v.estado === 'en_curso') update.estado = 'finalizada';
     }
-    if (trabajador_estado && TRABAJADOR_ESTADOS.includes(trabajador_estado) && (puedeVerTodas(req) || esPropia)) {
+    if (trabajador_estado && TRABAJADOR_ESTADOS.includes(trabajador_estado) && (gestion || esPropia)) {
       if (await checkTrabajadorEstado()) update.trabajador_estado = trabajador_estado;
     }
-    const estadosOk = puedeVerTodas(req) ? ['programada', 'cancelada', 'finalizada', 'no_show'] : ['programada', 'cancelada', 'finalizada'];
-    if (estado && estadosOk.includes(estado) && (puedeVerTodas(req) || esPropia)) update.estado = estado;
-    if (puedeVerTodas(req)) {
+    const estadosOk = gestion ? ['programada', 'cancelada', 'finalizada', 'no_show'] : ['programada', 'cancelada', 'finalizada'];
+    if (estado && estadosOk.includes(estado) && (gestion || esPropia)) update.estado = estado;
+    if (gestion) {
       if (hora_programada) update.hora_programada = hora_programada;
       if (fecha) update.fecha = fecha;
       if (disciplina !== undefined) update.disciplina = disciplina ? String(disciplina).slice(0, 80) : null;
       if (trabajador_id !== undefined) {
+        if (esCoordinador(req) && trabajador_id && !(await idsDepartamento(req)).includes(trabajador_id)) {
+          return res.status(400).json({ error: 'Solo puedes asignar trabajadores de tu departamento' });
+        }
         if (!(await trabajadorAsignable(trabajador_id || null))) {
           return res.status(400).json({ error: 'El trabajador está suspendido o inactivo; actualiza su estado laboral primero' });
         }
@@ -1323,7 +1363,7 @@ app.post('/api/visitas/:id/solicitar-reprogramacion', requireUser, async (req, r
   try {
     const { data: v } = await supabase.from('visitas').select('*, pacientes(nombre, apellido)').eq('id', req.params.id).maybeSingle();
     if (!v) return res.status(404).json({ error: 'Visita no encontrada' });
-    if (v.trabajador_id !== req.user.id && !puedeVerTodas(req)) return res.status(403).json({ error: 'Solo el trabajador asignado' });
+    if (v.trabajador_id !== req.user.id && !(await puedeGestionarVisita(req, v))) return res.status(403).json({ error: 'Solo el trabajador asignado' });
     const { nueva_fecha, nueva_hora, motivo } = req.body || {};
     if (!nueva_fecha) return res.status(400).json({ error: 'Indica la nueva fecha' });
     await logEvento(v.id, 'reprogramacion_solicitada', { por: req.user.email, nueva_fecha, nueva_hora: nueva_hora || null, motivo: motivo || null });
@@ -1348,7 +1388,7 @@ app.post('/api/visitas/:id/ping', requireUser, async (req, res) => {
 
     const { data: v } = await supabase.from('visitas').select('*').eq('id', req.params.id).maybeSingle();
     if (!v) return res.status(404).json({ error: 'Visita no encontrada' });
-    if (v.trabajador_id && v.trabajador_id !== req.user.id && !puedeVerTodas(req)) {
+    if (v.trabajador_id && v.trabajador_id !== req.user.id && !(await puedeGestionarVisita(req, v))) {
       return res.status(403).json({ error: 'Esta visita no está asignada a ti' });
     }
     if (['finalizada', 'cancelada', 'no_show'].includes(v.estado)) {
@@ -1588,9 +1628,10 @@ app.get('/api/visitas/historial', requireUser, async (req, res) => {
       .order('fecha', { ascending: false })
       .limit(500);
     if (req.query.fecha) q = q.eq('fecha', req.query.fecha);
-    if (req.query.trabajador_id && puedeVerTodas(req)) q = q.eq('trabajador_id', req.query.trabajador_id);
+    if (esCoordinador(req)) q = q.in('trabajador_id', await idsDepartamento(req));
+    else if (req.query.trabajador_id && puedeVerTodas(req)) q = q.eq('trabajador_id', req.query.trabajador_id);
     if (req.query.paciente_id) q = q.eq('paciente_id', req.query.paciente_id);
-    if (!puedeVerTodas(req)) q = q.eq('trabajador_id', req.user.id);
+    if (!puedeVerTodas(req) && !esCoordinador(req)) q = q.eq('trabajador_id', req.user.id);
     const { data, error } = await q;
     if (error) throw error;
     const visitas = (data || []).map((v) => ({
@@ -1618,6 +1659,7 @@ app.get('/api/visitas/export', requireUser, async (req, res) => {
       .limit(2000);
     if (req.query.fecha) q = q.eq('fecha', req.query.fecha);
     if (req.query.trabajador_id) q = q.eq('trabajador_id', req.query.trabajador_id);
+    if (esCoordinador(req)) q = q.in('trabajador_id', await idsDepartamento(req));
     const { data, error } = await q;
     if (error) throw error;
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -4954,7 +4996,7 @@ app.post('/api/visitas/:id/nota', requireUser, async (req, res) => {
     const { data: v } = await supabase.from('visitas').select('*').eq('id', req.params.id).maybeSingle();
     if (!v) return res.status(404).json({ error: 'Visita no encontrada' });
     const esPropia = v.trabajador_id === req.user.id;
-    if (!esPropia && !puedeVerTodas(req)) return res.status(403).json({ error: 'Solo el trabajador asignado' });
+    if (!esPropia && !(await puedeGestionarVisita(req, v))) return res.status(403).json({ error: 'Solo el trabajador asignado' });
     const campos = ['actividades', 'observaciones', 'evolucion', 'incidencias', 'recomendaciones', 'material', 'sesion', 'especialidad', 'objetivos'];
     const nota = {};
     for (const c of campos) if (req.body[c] != null) nota[c] = String(req.body[c]).slice(0, 4000);
@@ -5010,7 +5052,7 @@ app.get('/api/visitas/:id/notas', requireUser, async (req, res) => {
   try {
     const { data: v } = await supabase.from('visitas').select('trabajador_id').eq('id', req.params.id).maybeSingle();
     if (!v) return res.status(404).json({ error: 'Visita no encontrada' });
-    if (v.trabajador_id !== req.user.id && !puedeVerTodas(req)) return res.status(403).json({ error: 'Sin permiso' });
+    if (v.trabajador_id !== req.user.id && !(await puedeGestionarVisita(req, v))) return res.status(403).json({ error: 'Sin permiso' });
     const { data, error } = await supabase.from('notas_atencion').select('*').eq('visita_id', req.params.id).order('created_at');
     if (error) throw error;
     res.json({ notas: data });
@@ -5204,7 +5246,7 @@ app.post('/api/visitas/:id/incidencia-gps', requireUser, async (req, res) => {
     const { data: v } = await supabase.from('visitas').select('*').eq('id', req.params.id).maybeSingle();
     if (!v) return res.status(404).json({ error: 'Visita no encontrada' });
     const esPropia = v.trabajador_id === req.user.id;
-    if (!esPropia && !puedeVerTodas(req)) return res.status(403).json({ error: 'Solo el trabajador asignado' });
+    if (!esPropia && !(await puedeGestionarVisita(req, v))) return res.status(403).json({ error: 'Solo el trabajador asignado' });
     const descripcion = String(req.body?.descripcion || '').slice(0, 1000);
     const { data, error } = await supabase.from('incidencias_gps').insert({
       visita_id: v.id, trabajador_id: req.user.id, descripcion

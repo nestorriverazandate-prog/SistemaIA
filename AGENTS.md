@@ -30,6 +30,7 @@ npm start                   # servidor único API + frontend en :3001
 - Endpoints: `/api/departamentos` (CRUD, escritura solo admin), `/api/configuracion` (GET autenticados, PATCH admin), `/api/auditoria` (GET admin).
 - Páginas admin: `/usuarios` (aprobar/rechazar cuentas, roles, historial, eliminar), `/configuracion` (datos institucionales, departamentos, auditoría).
 - Cuentas auto-registradas quedan `estado: 'pendiente'` hasta aprobación del directivo.
-- Rol `coordinador`: acceso operativo tipo staff (agenda, visitas, mensajería, academia); sin acceso al ECE clínico ni finanzas. La restricción por departamento es futura.
+- Rol `coordinador`: acceso operativo tipo staff limitado a su `departamento_id` — directorio, pacientes, visitas, historial, exportación, notas e incidencias solo del personal de su departamento; no puede reasignar visitas a trabajadores de otros departamentos. Sin acceso al ECE clínico ni finanzas.
+- Datos institucionales (`config_institucion`) alimentan PDFs del ECE, historia clínica imprimible, constancias y credenciales de personal.
 - Auditoría general (`acceso_auditoria`): login, registro, cambios de perfil, pacientes, pagos y emergencias. El ECE mantiene su propia bitácora (`ece_auditoria`).
 - Botón de pánico (`PanicButton.svelte` en Topbar): visible para todo usuario autenticado, detecta visita activa, comparte GPS, notifica a admins y escala a los 30 s.
