@@ -1,7 +1,7 @@
 <script>
   import { page } from '$app/state';
   import { preloadCode, preloadData } from '$app/navigation';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { limpiarSesion, cargarSesion, sesion } from '$lib/sesion.svelte.js';
   import Icon from '$lib/Icon.svelte';
   import { navParaRol, rutaActiva } from '$lib/nav.js';
@@ -20,6 +20,7 @@
   let abiertas = $state(new Set());
   let colapsado = $state(false);
   let movil = $state(false);
+  let navEl = $state(null);
 
   function grupoDe(pathname) {
     for (const g of nav) if (g.items.some((i) => rutaActiva(pathname, i.href))) return g.area;
@@ -27,8 +28,19 @@
   }
   $effect(() => {
     const area = grupoDe(page.url.pathname);
-    if (area) abiertas.add(area);
+    if (!area) return;
+    if (!abiertas.has(area)) abiertas = new Set([area]);
+    tick().then(() => {
+      navEl?.querySelector('.item.activo')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
   });
+
+  function toggleGrupo(area) {
+    abiertas = abiertas.has(area) ? new Set() : new Set([area]);
+    tick().then(() => {
+      navEl?.querySelector(`section[data-area="${CSS.escape(area)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+  }
 
   // Precarga el código de todas las páginas del perfil para que la
   // navegación sea instantánea (los chunks se descargan en segundo plano)
@@ -87,11 +99,11 @@
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d={colapsado ? 'm9 6 6 6-6 6' : 'm15 6-6 6 6 6'} /></svg>
     </button>
 
-    <nav class="nav">
+    <nav class="nav" bind:this={navEl}>
       {#each nav as grupo (grupo.area)}
-        <section class="grupo">
+        <section class="grupo" data-area={grupo.area}>
           {#if !colapsado}
-            <button class="area" onclick={() => { const s = new Set(abiertas); s.has(grupo.area) ? s.delete(grupo.area) : s.add(grupo.area); abiertas = s; }} aria-expanded={abiertas.has(grupo.area)}>
+            <button class="area" onclick={() => toggleGrupo(grupo.area)} aria-expanded={abiertas.has(grupo.area)}>
               <span class="area-nombre">{grupo.area}</span>
               <svg class="chev {abiertas.has(grupo.area) ? 'giro' : ''}" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6" /></svg>
             </button>
@@ -161,7 +173,7 @@
     display: flex; align-items: center; justify-content: center; z-index: 2;
   }
   .colapsar:hover { background: #14507c; }
-  .nav { flex: 1; overflow-y: auto; padding: 12px 10px; }
+  .nav { flex: 1; overflow-y: auto; padding: 12px 10px; scroll-behavior: smooth; scroll-padding: 12px; }
   .nav::-webkit-scrollbar { width: 4px; }
   .nav::-webkit-scrollbar-thumb { background: rgba(255,255,255,.15); border-radius: 4px; }
   .grupo { margin-bottom: 6px; }
