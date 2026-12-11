@@ -183,6 +183,11 @@ export function registerEceRoutes(app, { supabase, supabaseAuth, requireUser, is
   async function puedeLeerEce(req, pacienteId) {
     if (esAdmin(req)) return true;
     const rol = req.user?.perfil?.rol;
+    // Familiar con vínculo activo: solo lectura (portal familiar)
+    if (rol === 'familiar') {
+      const { data: v } = await supabase.from('vinculos_familiar').select('id').eq('paciente_id', pacienteId).eq('familiar_id', req.user.id).eq('activo', true).limit(1);
+      return !!v?.length;
+    }
     if (!['staff', 'cuidador'].includes(rol)) return false;
     const [{ data: visitas }, { data: regs }] = await Promise.all([
       supabase.from('visitas').select('id, estado').eq('paciente_id', pacienteId).eq('trabajador_id', req.user.id).limit(10),
@@ -354,7 +359,8 @@ export function registerEceRoutes(app, { supabase, supabaseAuth, requireUser, is
         paciente, expediente,
         registros: regs.data || [], adendas: adendas || [],
         valoraciones: vals.data || [], planes: planes.data || [],
-        documentos: docs.data || [], auditoria: auditoria || []
+        documentos: docs.data || [], auditoria: auditoria || [],
+        vista_familiar: req.user?.perfil?.rol === 'familiar' && !esAdmin(req)
       });
     } catch (e) {
       console.error('ECE expediente:', e);

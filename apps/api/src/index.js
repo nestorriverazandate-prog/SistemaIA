@@ -1839,12 +1839,16 @@ app.get('/api/mis-familiares', requireUser, async (req, res) => {
     const { data: vinculos } = await q;
     const pacIds = [...new Set((vinculos || []).map((v) => v.paciente_id))];
     if (!pacIds.length) return res.json({ pacientes: [] });
-    const [{ data: pacientes }, { data: paquetes }, { data: visitas }, { data: notas }, { data: evidencias }] = await Promise.all([
-      supabase.from('pacientes').select('id, nombre, apellido, cedula, telefono, direccion, tipo_servicio, descripcion, diagnostico, objetivos, paquete_id, foto_path, estado').in('id', pacIds),
+    const [{ data: pacientes }, { data: paquetes }, { data: visitas }, { data: notas }, { data: evidencias }, { data: valoraciones }, { data: eceVals }, { data: ecePlanes }, { data: eceDocs }] = await Promise.all([
+      supabase.from('pacientes').select('id, nombre, apellido, cedula, telefono, direccion, tipo_servicio, descripcion, diagnostico, objetivos, paquete_id, foto_path, estado, fecha_nacimiento, sexo, alergias, grupo_sanguineo').in('id', pacIds),
       supabase.from('paquetes').select('id, nombre, precio, servicios, duracion_min').eq('activo', true),
-      supabase.from('visitas').select('id, paciente_id, fecha, hora_programada, estado, salida').in('paciente_id', pacIds).order('fecha', { ascending: false }).limit(400),
+      supabase.from('visitas').select('id, paciente_id, fecha, hora_programada, estado, salida, llegada_at, salida_at, checkin_source, disciplina, duracion_estimada_min, trabajador_id, perfiles!visitas_trabajador_id_fkey(nombre, profesion, especialidad)').in('paciente_id', pacIds).order('fecha', { ascending: false }).limit(400),
       supabase.from('notas_atencion').select('id, paciente_id, visita_id, actividades, evolucion, observaciones, recomendaciones, incidencias, especialidad, sesion, revisado, created_at').in('paciente_id', pacIds).order('created_at', { ascending: false }).limit(300),
-      supabase.from('evidencias').select('id, paciente_id, nota_id, descripcion, nombre_archivo, created_at').in('paciente_id', pacIds).order('created_at', { ascending: false }).limit(120)
+      supabase.from('evidencias').select('id, paciente_id, nota_id, descripcion, nombre_archivo, created_at').in('paciente_id', pacIds).order('created_at', { ascending: false }).limit(120),
+      supabase.from('valoraciones').select('id, paciente_id, escala, fecha, puntaje, interpretacion, evaluador_nombre, evaluador_disciplina').in('paciente_id', pacIds).order('fecha', { ascending: false }).limit(400),
+      supabase.from('ece_valoraciones').select('id, paciente_id, instrumento, fecha, puntaje_total, interpretacion, estado').in('paciente_id', pacIds).eq('estado', 'finalizado').order('fecha', { ascending: false }).limit(400),
+      supabase.from('ece_planes').select('id, paciente_id, titulo, version, estado, objetivos, intervenciones, updated_at').in('paciente_id', pacIds).eq('estado', 'vigente').order('updated_at', { ascending: false }).limit(100),
+      supabase.from('ece_documentos').select('id, paciente_id, tipo, titulo, generado_at, created_at').in('paciente_id', pacIds).order('created_at', { ascending: false }).limit(200)
     ]);
     // Firmar URLs de foto de paciente y de evidencias autorizadas (solo lectura)
     const firmar = async (bucket, path) => {
@@ -1856,6 +1860,10 @@ app.get('/api/mis-familiares', requireUser, async (req, res) => {
      const proximas = misVisitas.filter((v) => v.estado === 'programada' && String(v.fecha) >= new Date().toISOString().slice(0, 10)).slice(0, 5);
      const realizadas = misVisitas.filter((v) => v.estado === 'finalizada' || v.salida).slice(0, 15);
      const misNotas = (notas || []).filter((n) => n.paciente_id === p.id).slice(0, 40);
+     const misVals = (valoraciones || []).filter((x) => x.paciente_id === p.id).slice(0, 60);
+     const misEceVals = (eceVals || []).filter((x) => x.paciente_id === p.id).slice(0, 60);
+     const misEcePlanes = (ecePlanes || []).filter((x) => x.paciente_id === p.id);
+     const misEceDocs = (eceDocs || []).filter((x) => x.paciente_id === p.id).slice(0, 30);
      const misEvs = (evidencias || []).filter((e) => e.paciente_id === p.id).slice(0, 12);
      const evs = [];
      for (const e of misEvs) {
@@ -1869,7 +1877,11 @@ app.get('/api/mis-familiares', requireUser, async (req, res) => {
       proximas_visitas: proximas,
       historial_visitas: realizadas,
       notas: misNotas,
-      evidencias: evs
+      evidencias: evs,
+      valoraciones: misVals,
+      ece_valoraciones: misEceVals,
+      ece_planes: misEcePlanes,
+      ece_documentos: misEceDocs
      });
     }
     res.json({ pacientes: out });
