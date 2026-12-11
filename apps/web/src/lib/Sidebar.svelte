@@ -26,10 +26,14 @@
     for (const g of nav) if (g.items.some((i) => rutaActiva(pathname, i.href))) return g.area;
     return null;
   }
+  let ultimaRuta = '';
   $effect(() => {
-    const area = grupoDe(page.url.pathname);
-    if (!area) return;
-    if (!abiertas.has(area)) abiertas = new Set([area]);
+    const path = page.url.pathname;
+    if (path === ultimaRuta) return;
+    const area = grupoDe(path);
+    if (!area) { if (nav.length) ultimaRuta = path; return; }
+    ultimaRuta = path;
+    abiertas = new Set([area]);
     tick().then(() => {
       navEl?.querySelector('.item.activo')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     });
