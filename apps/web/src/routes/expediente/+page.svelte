@@ -40,14 +40,27 @@
     return;
    }
    pacientes = [];
-   const exped = await api.expedientePaciente(id);
-   exp = exped;
-   plan = exped.paciente.plan_atencion || '';
-   evUrls = {};
-   for (const e of (exped.evidencias || []).slice(0, 80)) {
-    api.evidenciaUrl(e.id).then((r) => { evUrls = { ...evUrls, [e.id]: r.url }; }).catch(() => {});
-   }
+   await cargarExpediente(id);
   } catch (e) { error = e.message; }
+ }
+
+ async function cargarExpediente(id) {
+  const exped = await api.expedientePaciente(id);
+  exp = exped;
+  plan = exped.paciente.plan_atencion || '';
+  evUrls = {};
+  for (const e of (exped.evidencias || []).slice(0, 80)) {
+   api.evidenciaUrl(e.id).then((r) => { evUrls = { ...evUrls, [e.id]: r.url }; }).catch(() => {});
+  }
+ }
+
+ async function abrirPaciente(id) {
+  error = '';
+  const url = new URL(window.location.href);
+  url.searchParams.set('id', id);
+  history.pushState(null, '', url);
+  pacientes = [];
+  try { await cargarExpediente(id); } catch (e) { error = e.message; }
  }
 
  async function registrarPago() {
@@ -136,7 +149,7 @@
   <input class="buscar" type="search" placeholder="Buscar por nombre…" bind:value={buscarPaciente} />
   <ul class="lista-pac">
    {#each pacientes.filter((p) => !buscarPaciente || `${p.nombre} ${p.apellido}`.toLowerCase().includes(buscarPaciente.toLowerCase())) as p (p.id)}
-    <li><a href="/expediente?id={p.id}">{p.nombre} {p.apellido}<span>{p.tipo_servicio || p.estado || ''}</span></a></li>
+    <li><a href="/expediente?id={p.id}" onclick={(e) => { e.preventDefault(); abrirPaciente(p.id); }}>{p.nombre} {p.apellido}<span>{p.tipo_servicio || p.estado || ''}</span></a></li>
    {:else}
     <li class="vacio">Sin pacientes{perfil?.rol === 'admin' ? '' : ' asignados'}</li>
    {/each}
