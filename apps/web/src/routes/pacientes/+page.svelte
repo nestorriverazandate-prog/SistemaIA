@@ -540,6 +540,7 @@
  <option value="en_proceso">en_proceso</option>
  <option value="completado">completado</option>
  <option value="cancelado">cancelado</option>
+ <option value="baja">baja (archivado)</option>
  </select>
  </td>
  <td class="acciones">
@@ -810,6 +811,7 @@ th, td { text-align: left; padding:.5rem.4rem; border-bottom: 1px solid oklch(0.
 .estado-en_proceso { background: oklch(0.93 0.025 140); }
 .estado-completado,.estado-aprobado { background: #d1e7dd; }
 .estado-cancelado,.estado-rechazado { background: #f8d7da; }
+.estado-baja { background: #e2e3e5; color: #495057; }
 .sem-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: .35rem; vertical-align: middle; }
 .sem-dot.verde { background: #1e8e5a; } .sem-dot.amarillo { background: #d9a404; } .sem-dot.rojo { background: #c0392b; }
 .qr-overlay { position: fixed; inset: 0; background: oklch(0.2 0.03 260 / .45); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 1rem; }

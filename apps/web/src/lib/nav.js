@@ -5,6 +5,8 @@ export const NAV = {
       { href: '/', label: 'Resumen ejecutivo', icon: 'home' },
       { href: '/direccion', label: 'Dashboard dirección', icon: 'chart' },
       { href: '/finanzas', label: 'Control financiero', icon: 'dollar' },
+      { href: '/usuarios', label: 'Usuarios y accesos', icon: 'idcard' },
+      { href: '/configuracion', label: 'Configuración', icon: 'settings' },
       { href: '/centro', label: 'Centro de inteligencia', icon: 'brain' }
     ]},
     { area: 'Gestión de pacientes', items: [
@@ -85,7 +87,7 @@ export const NAV = {
 
 export function navParaRol(rol) {
   if (rol === 'admin') return NAV.admin;
-  if (rol === 'staff' || rol === 'cuidador') return NAV.staff;
+  if (rol === 'staff' || rol === 'cuidador' || rol === 'coordinador') return NAV.staff;
   if (rol === 'familiar') return NAV.familiar;
   return NAV.otro;
 }

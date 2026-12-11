@@ -85,6 +85,7 @@ const signToken = (user) =>
   jwt.sign({ sub: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
 
 // Devuelve el perfil del usuario; si no existe, lo crea como 'pendiente'
+// (las cuentas auto-registradas requieren aprobación del directivo)
 async function ensurePerfil(userId, email, nombre = null) {
   const { data: perfil } = await supabase
     .from('perfiles')
@@ -94,7 +95,7 @@ async function ensurePerfil(userId, email, nombre = null) {
   if (perfil) return perfil;
   const { data, error } = await supabase
     .from('perfiles')
-    .insert({ id: userId, email, nombre, estado: 'aprobado', rol: 'paciente' })
+    .insert({ id: userId, email, nombre, estado: 'pendiente', rol: 'paciente' })
     .select()
     .single();
   if (error) throw error;
@@ -222,6 +223,7 @@ app.post('/api/auth/register', async (req, res) => {
       return res.status(400).json({ error: msg });
     }
     const perfil = await ensurePerfil(data.user.id, v.email, nombre || null);
+    logAcceso({ usuario_id: data.user.id, email: v.email, accion: 'registro', detalle: { nombre: nombre || null }, ip: req.ip }).catch(() => {});
     notifyAdmins('registro', `Nuevo registro: ${nombre || v.email} (${v.email}) creó una cuenta en la plataforma`, null, { email: v.email, nombre: nombre || null }).catch((e) => console.error('notify registro:', e));
     const { codigo, enviado } = await generarYEnviarCodigo(data.user.id, v.email);
     // Sin SMTP el código no llega a ningún lado: devolver sesión directamente
@@ -303,6 +305,7 @@ app.post('/api/auth/login', async (req, res) => {
     if (error || !data.user) {
       const f = (reg?.fallos || 0) + 1;
       loginFallos.set(clave, { fallos: f, hasta: f >= LOGIN_MAX_FALLOS ? Date.now() + LOGIN_BLOQUEO_MS : 0 });
+      logAcceso({ email: clave, accion: 'login_fallido', ip: req.ip }).catch(() => {});
       return res.status(401).json({ error: 'Correo no registrado o contraseña incorrecta' });
     }
     loginFallos.delete(clave);
@@ -310,6 +313,7 @@ app.post('/api/auth/login', async (req, res) => {
       return res.status(403).json({ error: 'Debes verificar tu correo antes de entrar', requiere_verificacion: true, email });
     }
     const perfil = await ensurePerfil(data.user.id, email);
+    logAcceso({ usuario_id: data.user.id, email, accion: 'login', ip: req.ip }).catch(() => {});
     res.json({ token: signToken({ id: data.user.id, email }), perfil });
   } catch (e) {
     console.error('login:', e);
@@ -371,6 +375,21 @@ async function requireUser(req, res, next) {
 
 const isAdmin = (req) => req.user?.perfil?.rol === 'admin';
 const isApproved = (req) => req.user?.perfil?.estado === 'aprobado' || isAdmin(req);
+
+// ---------- Auditoría general de accesos y acciones sensibles ----------
+// Complementa ece_auditoria (ámbito clínico). Falla en silencio si la
+// tabla aún no existe (schema-gestion.sql pendiente de ejecutar).
+async function logAcceso({ usuario_id = null, email = null, accion, detalle = {}, ip = null }) {
+  try {
+    await supabase.from('acceso_auditoria').insert({
+      usuario_id, email, accion,
+      detalle: detalle && Object.keys(detalle).length ? detalle : null,
+      ip: ip || null
+    });
+  } catch { /* tabla puede no existir todavía */ }
+}
+const auditar = (req, accion, detalle = {}) =>
+  logAcceso({ usuario_id: req.user?.id, email: req.user?.email, accion, detalle, ip: req.ip || req.headers['x-forwarded-for'] || null });
 
 // ---------- Salud / balanceo ----------
 app.get('/api/health', (_req, res) => {
@@ -451,7 +470,7 @@ async function subirFotoPerfil(perfilId, dataUrl) {
 async function logHistorialPerfil(perfilId, antes, despues, actor) {
   try {
     const filas = [];
-    for (const f of [...PERFIL_EXPEDIENTE, 'estado_laboral', 'estado', 'rol', 'nombre', 'contactos_emergencia']) {
+    for (const f of [...PERFIL_EXPEDIENTE, 'estado_laboral', 'estado', 'rol', 'nombre', 'contactos_emergencia', 'departamento_id']) {
       const a = JSON.stringify(antes?.[f] ?? null);
       const d = JSON.stringify(despues?.[f] ?? null);
       if (a !== d) filas.push({ perfil_id: perfilId, campo: f, valor_anterior: a, valor_nuevo: d, actor });
@@ -482,11 +501,12 @@ app.patch('/api/perfiles/:id', requireUser, async (req, res) => {
         if (esCuentaAdmin && rol !== 'admin') {
           return res.status(403).json({ error: 'La cuenta administradora no puede cambiar de rol' });
         }
-        if (['admin', 'paciente', 'staff', 'familiar', 'cuidador'].includes(rol)) update.rol = rol;
+        if (['admin', 'paciente', 'staff', 'familiar', 'cuidador', 'coordinador'].includes(rol)) update.rol = rol;
       }
       if (estado && ['pendiente', 'aprobado', 'rechazado'].includes(estado)) update.estado = estado;
       if (req.body.nombre != null) update.nombre = String(req.body.nombre).slice(0, 200);
       for (const f of PERFIL_EXPEDIENTE) if (req.body[f] != null) update[f] = CAMPOS_FECHA.has(f) && req.body[f] === '' ? null : String(req.body[f]).slice(0, 300);
+      if (req.body.departamento_id !== undefined) update.departamento_id = req.body.departamento_id || null;
       // Contactos de emergencia: arreglo JSON (máx. 2, uno principal)
       if (Array.isArray(req.body.contactos_emergencia)) {
         const limpios = req.body.contactos_emergencia.slice(0, 2).map((c) => ({
@@ -541,7 +561,14 @@ app.patch('/api/perfiles/:id', requireUser, async (req, res) => {
         }
       }
     }
-    if (esAdminUser && antes) await logHistorialPerfil(req.params.id, antes, data, req.user.email);
+    if (esAdminUser && antes) {
+      await logHistorialPerfil(req.params.id, antes, data, req.user.email);
+      const cambios = {};
+      for (const f of ['estado', 'rol', 'nombre', 'departamento_id', 'estado_laboral']) {
+        if (JSON.stringify(antes?.[f] ?? null) !== JSON.stringify(data?.[f] ?? null)) cambios[f] = { de: antes?.[f] ?? null, a: data?.[f] ?? null };
+      }
+      if (Object.keys(cambios).length) auditar(req, 'perfil_actualizado', { perfil_id: req.params.id, cambios });
+    }
     res.json({ perfil: data });
   } catch (e) {
     console.error('PATCH /api/perfiles:', e);
@@ -596,7 +623,7 @@ app.post('/api/trabajadores', requireUser, async (req, res) => {
     const nombre = String(b.nombre || '').trim();
     if (!email || !password || !nombre) return res.status(400).json({ error: 'nombre, email y contraseña son requeridos' });
     if (password.length < 6) return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres' });
-    const rol = ['staff', 'paciente', 'familiar', 'cuidador'].includes(b.rol) ? b.rol : 'staff';
+    const rol = ['staff', 'paciente', 'familiar', 'cuidador', 'coordinador'].includes(b.rol) ? b.rol : 'staff';
 
     const { data: authData, error: authErr } = await supabase.auth.admin.createUser({
       email, password, email_confirm: true
@@ -768,6 +795,7 @@ app.post('/api/pacientes', requireUser, async (req, res) => {
     }
 
     broadcast({ tipo: 'paciente', datos: { id: data.id } });
+    auditar(req, 'paciente_creado', { paciente_id: data.id, nombre: `${data.nombre} ${data.apellido || ''}`.trim() });
     await appendToDriveDoc(data);
     res.status(201).json({ paciente: data });
   } catch (e) {
@@ -832,6 +860,7 @@ app.patch('/api/pacientes/:id', requireUser, async (req, res) => {
       }
     }
     broadcast({ tipo: 'paciente', datos: { id: req.params.id } });
+    auditar(req, 'paciente_actualizado', { paciente_id: req.params.id, campos: Object.keys(update) });
     res.json({ paciente: resUpdate.data });
   } catch (e) {
     console.error('PATCH paciente:', e);
@@ -843,7 +872,7 @@ app.patch('/api/pacientes/:id', requireUser, async (req, res) => {
 app.get('/api/mis-pacientes', requireUser, async (req, res) => {
   try {
     if (isAdmin(req)) return res.status(403).json({ error: 'Usa el directorio de pacientes' });
-    if (!['staff', 'cuidador', 'familiar'].includes(req.user?.perfil?.rol)) return res.status(403).json({ error: 'Solo personal empleado' });
+    if (!['staff', 'cuidador', 'coordinador', 'familiar'].includes(req.user?.perfil?.rol)) return res.status(403).json({ error: 'Solo personal empleado' });
     if (req.user?.perfil?.estado && req.user.perfil.estado !== 'aprobado') return res.status(403).json({ error: 'Cuenta pendiente de aprobación' });
     const { data: vs } = await supabase.from('visitas').select('paciente_id, estado').eq('trabajador_id', req.user.id);
     const ids = [...new Set((vs || []).filter((v) => !['cancelada', 'no_show'].includes(v.estado)).map((v) => v.paciente_id).filter(Boolean))];
@@ -895,7 +924,7 @@ app.get('/api/pacientes/:id/expediente', requireUser, async (req, res) => {
   try {
     const { data: p } = await supabase.from('pacientes').select('*').eq('id', req.params.id).maybeSingle();
     if (!p) return res.status(404).json({ error: 'Paciente no encontrado' });
-    if (!isAdmin(req) && !['staff', 'cuidador', 'familiar'].includes(req.user?.perfil?.rol)) return res.status(403).json({ error: 'Sin permiso' });
+    if (!isAdmin(req) && !['staff', 'cuidador', 'coordinador', 'familiar'].includes(req.user?.perfil?.rol)) return res.status(403).json({ error: 'Sin permiso' });
     if (!isAdmin(req)) {
       const { data: v } = await supabase.from('visitas').select('id, estado').eq('paciente_id', req.params.id).eq('trabajador_id', req.user.id).limit(5);
       if (!(v || []).some((x) => !['cancelada', 'no_show'].includes(x.estado))) return res.status(403).json({ error: 'Paciente no asignado' });
@@ -933,6 +962,7 @@ app.delete('/api/pacientes/:id', requireUser, async (req, res) => {
       .delete()
       .eq('id', req.params.id);
     if (error) throw error;
+    auditar(req, 'paciente_eliminado', { paciente_id: req.params.id });
     res.json({ ok: true });
   } catch (e) {
     console.error('DELETE paciente:', e);
@@ -944,7 +974,7 @@ app.patch('/api/pacientes/:id/estado', requireUser, async (req, res) => {
   if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo puede cambiar estados' });
   try {
     const { estado } = req.body || {};
-    if (!['pendiente', 'en_proceso', 'completado', 'cancelado'].includes(estado)) {
+    if (!['pendiente', 'en_proceso', 'completado', 'cancelado', 'baja'].includes(estado)) {
       return res.status(400).json({ error: 'estado inválido' });
     }
     const { data, error } = await supabase
@@ -954,6 +984,7 @@ app.patch('/api/pacientes/:id/estado', requireUser, async (req, res) => {
       .select()
       .single();
     if (error) throw error;
+    auditar(req, 'paciente_estado', { paciente_id: req.params.id, estado });
     res.json({ paciente: data });
   } catch (e) {
     console.error('PATCH estado:', e);
@@ -1004,7 +1035,7 @@ app.post('/api/geocercas', requireUser, async (req, res) => {
 });
 
 app.delete('/api/geocercas/:id', requireUser, async (req, res) => {
-  if (!isAdmin(req) && req.user?.perfil?.rol !== 'staff') {
+  if (!isAdmin(req) && !['staff', 'coordinador'].includes(req.user?.perfil?.rol)) {
     // permitir borrar al creador o admin
     const { data: g } = await supabase.from('geocercas').select('creado_por').eq('id', req.params.id).maybeSingle();
     if (!g || g.creado_por !== req.user.id) return res.status(403).json({ error: 'Sin permiso' });
@@ -1126,7 +1157,8 @@ app.get('/api/trabajadores', requireUser, async (req, res) => {
 });
 
 function puedeVerTodas(req) {
-  return isAdmin(req) || req.user?.perfil?.rol === 'staff';
+  const rol = req.user?.perfil?.rol;
+  return isAdmin(req) || rol === 'staff' || rol === 'coordinador';
 }
 
 // Un trabajador suspendido/inactivo no puede recibir visitas nuevas
@@ -1138,8 +1170,8 @@ async function trabajadorAsignable(id) {
 }
 
 app.post('/api/visitas', requireUser, async (req, res) => {
-  if (!isAdmin(req) && req.user?.perfil?.rol !== 'staff') {
-    return res.status(403).json({ error: 'Solo admin/staff puede asignar visitas' });
+  if (!isAdmin(req) && !['staff', 'coordinador'].includes(req.user?.perfil?.rol)) {
+    return res.status(403).json({ error: 'Solo admin/staff/coordinador puede asignar visitas' });
   }
   try {
     const { paciente_id, trabajador_id, fecha, hora_programada, radio_m, duracion_estimada_min, disciplina } = req.body || {};
@@ -1972,7 +2004,7 @@ app.get('/api/centro', requireUser, async (req, res) => {
     }).map((p) => ({ id: p.id, nombre: `${p.nombre || ''} ${p.apellido || ''}`.trim(), fecha_contratacion: p.fecha_contratacion, dias_restantes: Math.ceil((new Date(new Date(p.fecha_contratacion).getTime() + 30 * 86400000) - new Date()) / 86400000) }));
 
     // --- Empleados ---
-    const trabajadores = (perfiles || []).filter((p) => ['staff', 'cuidador'].includes(p.rol));
+    const trabajadores = (perfiles || []).filter((p) => ['staff', 'cuidador', 'coordinador'].includes(p.rol));
     const empActivos = trabajadores.filter((t) => !['inactivo', 'suspendido'].includes(t.estado_laboral)).length;
     const visitasFiltradas = (visitas || []).filter((v) => (!profId || v.trabajador_id === profId) && (!packId || v.pacientes?.paquete_id === packId));
     const porProf = {};
@@ -2072,6 +2104,7 @@ app.post('/api/pagos', requireUser, async (req, res) => {
       ({ data, error } = await supabase.from('pagos').insert(sinNuevas).select().single());
     }
     if (error) throw error;
+    auditar(req, 'pago_registrado', { pago_id: data.id, paciente_id, monto: Number(monto), estado: data.estado });
     res.status(201).json({ pago: data });
   } catch (e) { console.error('POST pago:', e); res.status(500).json({ error: 'Error al registrar pago' }); }
 });
@@ -2647,7 +2680,7 @@ app.get('/api/mis-pagos', requireUser, async (req, res) => {
         pacienteIds = (vs || []).map((v) => v.paciente_id);
       }
     } else {
-      if (!['familiar', 'staff', 'cuidador'].includes(req.user?.perfil?.rol)) return res.status(403).json({ error: 'Sin permiso' });
+      if (!['familiar', 'staff', 'cuidador', 'coordinador'].includes(req.user?.perfil?.rol)) return res.status(403).json({ error: 'Sin permiso' });
       const { data: vs } = await supabase.from('vinculos_familiar').select('paciente_id').eq('familiar_id', req.user.id).eq('activo', true);
       pacienteIds = (vs || []).map((v) => v.paciente_id);
     }
@@ -2919,7 +2952,7 @@ app.post('/api/solicitudes-cuidado', requireUser, async (req, res) => {
     const b = req.body || {};
     const admin = isAdmin(req);
     const familiar_id = admin ? (b.familiar_id || req.user.id) : req.user.id;
-    if (!admin && !['familiar', 'staff', 'cuidador'].includes(req.user?.perfil?.rol)) {
+    if (!admin && !['familiar', 'staff', 'cuidador', 'coordinador'].includes(req.user?.perfil?.rol)) {
       // cualquier usuario con vínculo también puede (paciente/personal)
     }
     const { paciente_id } = b;
@@ -3271,7 +3304,7 @@ app.get('/api/cuidadores/directorio', requireUser, async (req, res) => {
   if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
   try {
     const [{ data: perfiles }, jornadas] = await Promise.all([
-      supabase.from('perfiles').select('*').in('rol', ['cuidador', 'staff']).eq('estado', 'aprobado').order('nombre'),
+      supabase.from('perfiles').select('*').in('rol', ['cuidador', 'staff', 'coordinador']).eq('estado', 'aprobado').order('nombre'),
       jornadasTodas()
     ]);
     const hoy = new Date().toISOString().slice(0, 10);
@@ -3309,7 +3342,7 @@ app.get('/api/cuidadores/dashboard', requireUser, async (req, res) => {
   if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
   try {
     const [{ data: perfiles }, jornadas, { data: solicitudes }] = await Promise.all([
-      supabase.from('perfiles').select('id, nombre, rol, estado_laboral').in('rol', ['cuidador', 'staff']).eq('estado', 'aprobado'),
+      supabase.from('perfiles').select('id, nombre, rol, estado_laboral').in('rol', ['cuidador', 'staff', 'coordinador']).eq('estado', 'aprobado'),
       jornadasTodas(),
       supabase.from('solicitudes_cuidador').select('id, estado, created_at').limit(500)
     ]);
@@ -3349,7 +3382,7 @@ app.get('/api/cuidadores/disponibles', requireUser, async (req, res) => {
     const { fecha, jornada, paciente_id } = req.query;
     if (!fecha) return res.status(400).json({ error: 'Indica la fecha' });
     const [{ data: perfiles }, jornadas, { data: pac }] = await Promise.all([
-      supabase.from('perfiles').select('*').in('rol', ['cuidador', 'staff']).eq('estado', 'aprobado'),
+      supabase.from('perfiles').select('*').in('rol', ['cuidador', 'staff', 'coordinador']).eq('estado', 'aprobado'),
       supabase.from('jornadas_cuidado').select('cuidador_id, estado, fecha, jornada, paciente_id')
         .eq('fecha', fecha).in('estado', ['programada', 'confirmada', 'en_atencion', 'retrasada']).limit(200),
       paciente_id ? supabase.from('pacientes').select('id, zona').eq('id', paciente_id).maybeSingle() : Promise.resolve({ data: null })
@@ -4039,7 +4072,7 @@ const AREAS_ACADEMIA = {
   administracion: 'Administración y gestión de servicios gerontológicos',
   talleres: 'Talleres prácticos y simulación profesional'
 };
-const esEmpleadoAcademia = (req) => ['staff','cuidador','familiar'].includes(req.user?.perfil?.rol) || isAdmin(req);
+const esEmpleadoAcademia = (req) => ['staff','cuidador','coordinador','familiar'].includes(req.user?.perfil?.rol) || isAdmin(req);
 
 async function inscripcionDe(cursoId, empleadoId) {
   const { data } = await supabase.from('academia_inscripciones').select('*').eq('curso_id', cursoId).eq('empleado_id', empleadoId).maybeSingle();
@@ -4293,13 +4326,13 @@ app.post('/api/academia/admin/asignar', requireUser, async (req, res) => {
     if (!curso) return res.status(404).json({ error: 'Curso no encontrado' });
     let empleados = [];
     if (modo === 'todos') {
-      const { data } = await supabase.from('perfiles').select('id').in('rol', ['staff', 'cuidador']).eq('estado', 'aprobado');
+      const { data } = await supabase.from('perfiles').select('id').in('rol', ['staff', 'cuidador', 'coordinador']).eq('estado', 'aprobado');
       empleados = data || [];
     } else if (modo === 'empleado' && empleado_id) {
       empleados = [{ id: empleado_id }];
     } else if (modo === 'area' || modo === 'puesto') {
       const campo = modo === 'area' ? 'areas' : 'puesto';
-      const { data } = await supabase.from('perfiles').select('id, ' + campo).in('rol', ['staff', 'cuidador']).eq('estado', 'aprobado');
+      const { data } = await supabase.from('perfiles').select('id, ' + campo).in('rol', ['staff', 'cuidador', 'coordinador']).eq('estado', 'aprobado');
       empleados = (data || []).filter((p) => String(p[campo] || '').toLowerCase().includes(String(filtro || '').toLowerCase()));
     }
     let creadas = 0;
@@ -4322,7 +4355,7 @@ app.post('/api/academia/admin/asignar', requireUser, async (req, res) => {
 app.get('/api/academia/admin/seguimiento', requireUser, async (req, res) => {
   if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
   try {
-    const { data: empleados } = await supabase.from('perfiles').select('id, nombre, email, profesion, puesto, rol, estado, foto_path').in('rol', ['staff', 'cuidador']).eq('estado', 'aprobado');
+    const { data: empleados } = await supabase.from('perfiles').select('id, nombre, email, profesion, puesto, rol, estado, foto_path').in('rol', ['staff', 'cuidador', 'coordinador']).eq('estado', 'aprobado');
     const { data: ins } = await supabase.from('academia_inscripciones').select('empleado_id, curso_id, estado, progreso, calificacion, academia_cursos(titulo, horas, obligatorio)').limit(10000);
     const porEmp = {};
     for (const i of ins || []) {
@@ -4418,7 +4451,7 @@ app.post('/api/academia/admin/protocolo', requireUser, async (req, res) => {
     if (error) throw error;
     // Notificar nueva versión a todos los empleados
     if (!id || payload.estado === 'vigente') {
-      const { data: emps } = await supabase.from('perfiles').select('id').in('rol', ['staff', 'cuidador']).eq('estado', 'aprobado');
+      const { data: emps } = await supabase.from('perfiles').select('id').in('rol', ['staff', 'cuidador', 'coordinador']).eq('estado', 'aprobado');
       for (const e of emps || []) await notificarAcademia(e.id, `Nuevo/actualizado protocolo: "${nombre}" v${version || '1.0'}. Confirma su lectura en Mi Formación.`, { protocolo_id: data.id });
     }
     res.json({ protocolo: data });
@@ -4468,7 +4501,7 @@ app.get('/api/academia/admin/eventos', requireUser, async (req, res) => {
   try {
     const { data: eventos } = await supabase.from('academia_eventos').select('*').order('fecha', { ascending: false }).limit(100);
     const { data: asist } = await supabase.from('academia_asistencia').select('*').limit(5000);
-    const { data: emps } = await supabase.from('perfiles').select('id, nombre, profesion').in('rol', ['staff', 'cuidador']).eq('estado', 'aprobado');
+    const { data: emps } = await supabase.from('perfiles').select('id, nombre, profesion').in('rol', ['staff', 'cuidador', 'coordinador']).eq('estado', 'aprobado');
     res.json({ eventos: eventos || [], asistencia: asist || [], empleados: emps || [] });
   } catch (e) { res.status(500).json({ error: 'Error' }); }
 });
@@ -4777,7 +4810,7 @@ app.delete('/api/observatorio/:tabla/:id', requireUser, async (req, res) => {
 // ---------- Valoración gerontológica (escalas validadas) ----------
 async function puedeAtenderPaciente(req, paciente_id) {
   if (isAdmin(req)) return true;
-  if (!['staff', 'cuidador', 'familiar'].includes(req.user?.perfil?.rol)) return false;
+  if (!['staff', 'cuidador', 'coordinador', 'familiar'].includes(req.user?.perfil?.rol)) return false;
   const { data: v } = await supabase.from('visitas').select('id, estado').eq('paciente_id', paciente_id).eq('trabajador_id', req.user.id).limit(5);
   return (v || []).some((x) => !['cancelada', 'no_show'].includes(x.estado));
 }
@@ -4835,7 +4868,7 @@ app.delete('/api/valoraciones/:id', requireUser, async (req, res) => {
 // Mensaje del familiar a la administración → notificación al directivo
 app.post('/api/mensajes', requireUser, async (req, res) => {
   try {
-   if (!['familiar', 'staff', 'cuidador'].includes(req.user?.perfil?.rol)) return res.status(403).json({ error: 'Sin permiso' });
+   if (!['familiar', 'staff', 'cuidador', 'coordinador'].includes(req.user?.perfil?.rol)) return res.status(403).json({ error: 'Sin permiso' });
    const texto = String(req.body?.texto || '').trim().slice(0, 1000);
    if (!texto) return res.status(400).json({ error: 'Escribe un mensaje' });
    await notifyAdmins('mensaje', ` Mensaje de ${req.user.perfil?.nombre || req.user.email}: ${texto}`, null, { de: req.user.email, nombre: req.user.perfil?.nombre || null, texto });
@@ -5966,6 +5999,7 @@ app.post('/api/emergencias', requireUser, async (req, res) => {
         broadcast({ tipo: 'emergencia', datos: { emergencia_id: em.id, escalada: true } });
       } catch {}
     }, 30000);
+    auditar(req, 'emergencia_activada', { emergencia_id: em.id, paciente_id: paciente_id || null, silenciosa: !!silenciosa });
     res.json({ emergencia: em, paciente });
   } catch (e) { console.error('emergencia:', e); res.status(500).json({ error: 'Error al activar emergencia' }); }
 });
@@ -6367,7 +6401,7 @@ app.post('/api/chat/mensajes', requireUser, async (req, res) => {
       destinos = (ps || []).filter((p) => aud === 'todos' || req.user.perfil?.rol === 'admin' ? true : true);
       // filtrar por rol del destinatario
       const { data: ps2 } = await supabase.from('perfiles').select('id, rol').eq('estado', 'aprobado').neq('id', req.user.id);
-      destinos = (ps2 || []).filter((p) => aud === 'todos' || p.rol === aud || (aud === 'empleados' && p.rol === 'staff'));
+      destinos = (ps2 || []).filter((p) => aud === 'todos' || p.rol === aud || (aud === 'empleados' && ['staff', 'coordinador'].includes(p.rol)));
     } else {
       destinos = [{ id: receptor }];
     }
@@ -6429,6 +6463,104 @@ app.post('/api/chat/reportar', requireUser, async (req, res) => {
 
 // ---------- Módulo ECE: Expediente Clínico Electrónico (NOM-024-SSA3-2012) ----------
 registerEceRoutes(app, { supabase, supabaseAuth, requireUser, isAdmin });
+
+// ---------- Auditoría general de accesos (solo directivo) ----------
+app.get('/api/auditoria', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const limite = Math.min(Number(req.query.limite) || 200, 1000);
+    const accion = req.query.accion ? String(req.query.accion).slice(0, 60) : null;
+    let q = supabase.from('acceso_auditoria').select('*').order('created_at', { ascending: false }).limit(limite);
+    if (accion) q = q.eq('accion', accion);
+    const { data, error } = await q;
+    if (error) throw error;
+    res.json({ auditoria: data || [] });
+  } catch (e) {
+    console.error('GET /api/auditoria:', e);
+    res.status(500).json({ error: 'Error al obtener auditoría' });
+  }
+});
+
+// ---------- Gestión institucional: departamentos y configuración ----------
+
+app.get('/api/departamentos', requireUser, async (req, res) => {
+  try {
+    let q = supabase.from('departamentos').select('*').order('nombre');
+    if (!isAdmin(req)) q = q.eq('activo', true);
+    const { data, error } = await q;
+    if (error) throw error;
+    res.json({ departamentos: data || [] });
+  } catch (e) {
+    console.error('GET /api/departamentos:', e);
+    res.status(500).json({ error: 'Error al obtener departamentos' });
+  }
+});
+
+app.post('/api/departamentos', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const { nombre, descripcion } = req.body || {};
+    if (!nombre || !String(nombre).trim()) return res.status(400).json({ error: 'nombre es requerido' });
+    const { data, error } = await supabase.from('departamentos')
+      .insert({ nombre: String(nombre).trim().slice(0, 120), descripcion: descripcion ? String(descripcion).slice(0, 400) : null })
+      .select().single();
+    if (error) {
+      if (/duplicate|unique/i.test(error.message)) return res.status(400).json({ error: 'Ya existe un departamento con ese nombre' });
+      throw error;
+    }
+    res.status(201).json({ departamento: data });
+  } catch (e) {
+    console.error('POST /api/departamentos:', e);
+    res.status(500).json({ error: 'Error al crear departamento' });
+  }
+});
+
+app.patch('/api/departamentos/:id', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const update = {};
+    const { nombre, descripcion, activo } = req.body || {};
+    if (nombre != null) update.nombre = String(nombre).trim().slice(0, 120);
+    if (descripcion !== undefined) update.descripcion = descripcion ? String(descripcion).slice(0, 400) : null;
+    if (activo !== undefined) update.activo = !!activo;
+    update.updated_at = new Date().toISOString();
+    if (!Object.keys(update).length) return res.status(400).json({ error: 'Nada que actualizar' });
+    const { data, error } = await supabase.from('departamentos').update(update).eq('id', req.params.id).select().single();
+    if (error) throw error;
+    res.json({ departamento: data });
+  } catch (e) {
+    console.error('PATCH /api/departamentos:', e);
+    res.status(500).json({ error: 'Error al actualizar departamento' });
+  }
+});
+
+// Datos institucionales: lectura para cualquier usuario autenticado,
+// escritura solo directivo
+app.get('/api/configuracion', requireUser, async (_req, res) => {
+  try {
+    const { data, error } = await supabase.from('config_institucion').select('*').eq('id', true).maybeSingle();
+    if (error) throw error;
+    res.json({ configuracion: data || null });
+  } catch (e) {
+    console.error('GET /api/configuracion:', e);
+    res.status(500).json({ error: 'Error al obtener configuración' });
+  }
+});
+
+app.patch('/api/configuracion', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const CAMPOS_CFG = ['nombre_agencia', 'razon_social', 'rfc', 'direccion', 'telefono', 'email', 'sitio_web', 'horario_atencion'];
+    const update = { updated_at: new Date().toISOString(), updated_by: req.user.email };
+    for (const f of CAMPOS_CFG) if (req.body[f] !== undefined) update[f] = req.body[f] ? String(req.body[f]).slice(0, 300) : null;
+    const { data, error } = await supabase.from('config_institucion').upsert({ id: true, ...update }).select().single();
+    if (error) throw error;
+    res.json({ configuracion: data });
+  } catch (e) {
+    console.error('PATCH /api/configuracion:', e);
+    res.status(500).json({ error: 'Error al guardar configuración' });
+  }
+});
 
 export default app;
 

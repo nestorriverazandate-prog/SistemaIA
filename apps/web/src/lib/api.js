@@ -112,6 +112,13 @@ export const api = {
   crearTrabajador: (t) => request('/api/trabajadores', { method: 'POST', body: JSON.stringify(t) }),
   historialPerfil: (id) => request(`/api/perfiles/${id}/historial`),
   eliminarTrabajador: (id) => request(`/api/trabajadores/${id}`, { method: 'DELETE' }),
+  // Gestión institucional: departamentos y configuración
+  departamentos: () => request('/api/departamentos'),
+  crearDepartamento: (d) => request('/api/departamentos', { method: 'POST', body: JSON.stringify(d) }),
+  actualizarDepartamento: (id, d) => request(`/api/departamentos/${id}`, { method: 'PATCH', body: JSON.stringify(d) }),
+  configuracion: () => request('/api/configuracion'),
+  actualizarConfiguracion: (c) => request('/api/configuracion', { method: 'PATCH', body: JSON.stringify(c) }),
+  auditoria: (params = '') => request(`/api/auditoria${params}`),
   // Control de asistencia por código QR
   qrPaciente: (token) => request(`/api/qr/${encodeURIComponent(token)}`),
   qrCheckin: (body) => request('/api/visitas/qr-checkin', { method: 'POST', body: JSON.stringify(body) }),

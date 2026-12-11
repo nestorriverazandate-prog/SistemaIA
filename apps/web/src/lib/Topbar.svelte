@@ -13,7 +13,7 @@
   const nav = $derived(rol ? navParaRol(rol) : []);
   const nombre = $derived(sesion.user?.perfil?.nombre || sesion.user?.nombre || sesion.user?.email || '');
   const rolTexto = $derived(
-    rol === 'admin' ? 'Directivo' : rol === 'staff' ? 'Empleado' : rol === 'cuidador' ? 'Cuidador' : rol === 'familiar' ? 'Familiar' : 'Cuenta'
+    rol === 'admin' ? 'Directivo' : rol === 'staff' ? 'Empleado' : rol === 'cuidador' ? 'Cuidador' : rol === 'coordinador' ? 'Coordinador' : rol === 'familiar' ? 'Familiar' : 'Cuenta'
   );
   const iniciales = $derived((nombre || '?').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase());
   const fotoUrl = $derived(

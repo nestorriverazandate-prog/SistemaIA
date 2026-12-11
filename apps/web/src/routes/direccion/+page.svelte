@@ -9,18 +9,19 @@
   const esAdmin = $derived(sesion.user?.perfil?.rol === 'admin');
   let loading = $state(true);
   const d = $state({
-    dash: null, pacientes: [], trabajadores: [], visitas: [], pagos: [], emergencias: [], notifs: []
+    dash: null, pacientes: [], trabajadores: [], visitas: [], pagos: [], emergencias: [], notifs: [], perfilesPendientes: 0
   });
 
   onMount(async () => {
-    const [dash, pacs, dir, vis, pags, ems, nots] = await Promise.all([
+    const [dash, pacs, dir, vis, pags, ems, nots, pers] = await Promise.all([
       api.dashboard().catch(() => null),
       api.pacientes().catch(() => ({ pacientes: [] })),
       api.directorio().catch(() => ({ trabajadores: [] })),
       api.visitas('?desde=' + new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10)).catch(() => ({ visitas: [] })),
       api.pagos().catch(() => ({ pagos: [] })),
       api.raw('/api/emergencias').catch(() => ({ emergencias: [] })),
-      api.notificaciones().catch(() => ({ notificaciones: [] }))
+      api.notificaciones().catch(() => ({ notificaciones: [] })),
+      api.perfiles('pendiente').catch(() => ({ perfiles: [] }))
     ]);
     d.dash = dash;
     d.pacientes = pacs.pacientes || [];
@@ -29,6 +30,7 @@
     d.pagos = pags.pagos || [];
     d.emergencias = ems.emergencias || [];
     d.notifs = nots.notificaciones || [];
+    d.perfilesPendientes = pers.perfiles?.length || 0;
     loading = false;
   });
 
@@ -119,6 +121,10 @@
       <a class="kpi" href="/pacientes">
         <span class="kpi-ico naranja"><Icon name="edit" size={20} /></span>
         <div><b>{kpis.pendientes}</b><span>Solicitudes pendientes</span><em>por procesar</em></div>
+      </a>
+      <a class="kpi {(d.perfilesPendientes ? 'alerta' : '')}" href="/usuarios">
+        <span class="kpi-ico dorado"><Icon name="idcard" size={20} /></span>
+        <div><b>{d.perfilesPendientes || 0}</b><span>Usuarios por aprobar</span><em>{d.perfilesPendientes ? 'requieren acceso' : 'sin pendientes'}</em></div>
       </a>
       <a class="kpi {(kpis.alertas ? 'alerta' : '')}" href="/emergencias">
         <span class="kpi-ico rojo"><Icon name="siren" size={20} /></span>

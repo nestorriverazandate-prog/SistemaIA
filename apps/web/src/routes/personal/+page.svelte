@@ -15,6 +15,7 @@
  { valor: 'staff', etiqueta: 'Trabajador' },
  { valor: 'familiar', etiqueta: 'Familiar' },
  { valor: 'cuidador', etiqueta: 'Cuidador' },
+ { valor: 'coordinador', etiqueta: 'Coordinador' },
  { valor: 'admin', etiqueta: 'Directivo' }
  ];
  const opcionesRol = (u) => u.email === ADMIN_EMAIL ? ROLES.filter((r) => r.valor === 'admin') : ROLES.filter((r) => r.valor !== 'admin');
@@ -33,6 +34,7 @@
  let dirNuevo = $state({ nombre: '', email: '', password: '', rol: 'staff', profesion: '', telefono: '' });
  let dirFoto = $state('');
  let camVisible = $state(false);
+ let departamentos = $state([]);
 
  const DIR_CAMPOS = {
  personal: [
@@ -74,7 +76,14 @@
  });
 
  async function cargarDirectorio() {
- try { const r = await api.directorio(); directorio = r.trabajadores || []; } catch { /* silencioso */ }
+ try {
+ const [r, d] = await Promise.all([
+ api.directorio(),
+ api.departamentos().catch(() => ({ departamentos: [] }))
+ ]);
+ directorio = r.trabajadores || [];
+ departamentos = (d.departamentos || []).filter((x) => x.activo);
+ } catch { /* silencioso */ }
  }
  function abrirExpediente(t) {
  dirSel = t;
@@ -169,7 +178,7 @@
  async function guardarExpedienteDir() {
  formError = ''; formOk = '';
  try {
- const body = { estado_laboral: dirForm.estado_laboral || 'activo', contactos_emergencia: dirContactos };
+ const body = { estado_laboral: dirForm.estado_laboral || 'activo', contactos_emergencia: dirContactos, departamento_id: dirForm.departamento_id || null };
  for (const campos of Object.values(DIR_CAMPOS)) for (const [f] of campos) body[f] = dirForm[f] ?? '';
  const { perfil } = await api.actualizarPerfil(dirSel.id, body);
  dirSel = perfil;
@@ -382,6 +391,13 @@
  <select bind:value={dirForm.rol} disabled={dirSel.email === ADMIN_EMAIL}>
  {#each opcionesRol(dirSel) as r}<option value={r.valor}>{r.etiqueta}</option>{/each}
  </select></label>
+ {#if departamentos.length}
+ <label>Departamento
+ <select bind:value={dirForm.departamento_id}>
+ <option value="">— Sin departamento —</option>
+ {#each departamentos as dep}<option value={dep.id}>{dep.nombre}</option>{/each}
+ </select></label>
+ {/if}
  <label>Disponibilidad en agenda <input bind:value={dirForm.disponibilidad} placeholder="Ej. mañanas, tiempo completo" /></label>
  </div>
 
