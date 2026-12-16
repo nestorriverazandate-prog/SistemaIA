@@ -10,6 +10,7 @@
  let paquetes = $state([]);
  let equipo = $state([]);
  let formPaquete = $state({ nombre: '', descripcion: '', servicios: '', precio: '', duracion_min: 60 });
+ let guardandoPaquete = $state(false);
 
  const AREAS = ['Gerontología', 'Enfermería', 'Nutrición', 'Fisioterapia', 'Médico', 'Trabajo social', 'Odontología', 'Psicología', 'Marketing', 'Abogado', 'Agencia de viajes'];
  const estadoDe = (t) => t.estado_laboral || 'activo';
@@ -44,13 +45,16 @@
  }
  async function crearPaquete(e) {
   e.preventDefault();
+  if (guardandoPaquete) return;
   formError = ''; formOk = '';
+  guardandoPaquete = true;
   try {
    await api.crearPaquete(formPaquete);
    formOk = 'Paquete creado';
    formPaquete = { nombre: '', descripcion: '', servicios: '', precio: '', duracion_min: 60 };
    await cargarPaquetes();
   } catch (err) { formError = err.message; }
+  finally { guardandoPaquete = false; }
  }
  async function togglePaquete(p) {
   try { await api.actualizarPaquete(p.id, { activo: !p.activo }); await cargarPaquetes(); }
@@ -154,7 +158,7 @@
  <label>Servicios / profesionales incluidos
  <textarea bind:value={formPaquete.servicios} rows="4" placeholder="Usa los botones de arriba o escribe aquí qué incluye el paquete (ej: valoraciones por enfermería y geriatría)"></textarea>
  </label>
- <button>Crear paquete</button>
+ <button disabled={guardandoPaquete}>{guardandoPaquete ? 'Guardando…' : 'Crear paquete'}</button>
  </form>
  </section>
 </main>

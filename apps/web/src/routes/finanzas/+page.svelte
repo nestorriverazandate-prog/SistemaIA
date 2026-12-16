@@ -82,12 +82,15 @@
   // ---- Presupuesto ----
   let showPres = $state(false);
   const pres = $state({ periodo: 'mensual', categoria: 'nomina', monto_limite: '', departamento: '', notas: '' });
+  let guardandoPres = $state(false);
   async function guardarPresupuesto() {
-    if (!pres.categoria || pres.monto_limite === '') return;
+    if (!pres.categoria || pres.monto_limite === '' || guardandoPres) return;
+    guardandoPres = true;
     try {
       await api.finCrearPresupuesto({ ...pres, monto_limite: Number(pres.monto_limite) });
       showPres = false; await cargar();
     } catch (e) { error = e.message; }
+    finally { guardandoPres = false; }
   }
   async function eliminarPresupuesto(id) {
     if (!confirm('¿Eliminar este presupuesto?')) return;
@@ -394,7 +397,7 @@
               <label class="grow">Departamento <input bind:value={pres.departamento} maxlength="120" placeholder="Ej. Operaciones, Administración…" /></label>
               <label class="grow">Notas <input bind:value={pres.notas} maxlength="500" /></label>
             </div>
-            <button class="btn-sec">Guardar presupuesto</button>
+            <button class="btn-sec" disabled={guardandoPres}>{guardandoPres ? 'Guardando…' : 'Guardar presupuesto'}</button>
           </form>
         {/if}
         <h3 class="sub2">Ejecución del periodo en curso</h3>

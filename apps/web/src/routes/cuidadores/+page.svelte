@@ -54,9 +54,12 @@
   } catch (e) { error = e.message; }
  }
 
+ let enviandoSolicitud = $state(false);
  async function enviarSolicitud() {
   error = ''; msg = '';
   if (!form.paciente_id) { error = 'Selecciona al adulto mayor'; return; }
+  if (enviandoSolicitud) return;
+  enviandoSolicitud = true;
   try {
    await api.crearSolicitudCuidado(form);
    msg = 'Solicitud enviada. Estado: pendiente de revisión por la agencia.';
@@ -64,6 +67,7 @@
    Object.assign(form, { paciente_id: '', jornada: 'diurna', fecha_inicio: new Date().toISOString().slice(0, 10), dias_semana: '', frecuencia: 'ocasional', necesidades: '', nivel_dependencia: '', indicaciones: '', contacto_emergencia: '' });
    await cargar();
   } catch (e) { error = e.message; }
+  finally { enviandoSolicitud = false; }
  }
 
  // ---- Cuidador: iniciar / finalizar ----
@@ -233,7 +237,7 @@
        <label class="grow">Contacto para emergencias <input bind:value={form.contacto_emergencia} placeholder="Nombre y teléfono" /></label>
       </div>
       <div class="acciones">
-       <button class="btn-main">Solicitar cuidador</button>
+       <button class="btn-main" disabled={enviandoSolicitud}>{enviandoSolicitud ? 'Enviando…' : 'Solicitar cuidador'}</button>
        <button type="button" class="mini ghost" onclick={() => (showForm = false)}>Cancelar</button>
       </div>
      </form>

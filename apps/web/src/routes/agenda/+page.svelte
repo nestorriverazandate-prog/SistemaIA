@@ -64,8 +64,11 @@
   try { const n = await api.notasVisita(v.id); notasSel = n.notas || []; } catch {}
  }
 
+ let programando = $state(false);
  async function crearVisita(confirmar = false) {
+  if (programando) return;
   error = ''; msg = ''; conflict = null;
+  programando = true;
   try {
    const body = { ...form, confirmar_conflicto: confirmar };
    await api.crearVisita(body);
@@ -77,7 +80,7 @@
     conflict = e.data.conflictos;
     error = e.message;
    } else error = e.message;
-  }
+  } finally { programando = false; }
  }
 
  async function actualizar(patch) {
@@ -251,11 +254,11 @@
    <div class="conflictos">
     <p class="error"> Conflicto de horario detectado:</p>
     <ul>{#each conflict as c}<li>{c.hora} — {c.paciente}</li>{/each}</ul>
-    <button class="mini warn" onclick={() => crearVisita(true)}>Confirmar de todos modos</button>
+    <button class="mini warn" disabled={programando} onclick={() => crearVisita(true)}>{programando ? 'Programando…' : 'Confirmar de todos modos'}</button>
    </div>
   {/if}
   <div class="form-btns">
-   <button onclick={() => crearVisita()}>Programar</button>
+   <button disabled={programando} onclick={() => crearVisita()}>{programando ? 'Programando…' : 'Programar'}</button>
    <button class="ghost" onclick={() => showForm = false}>Cancelar</button>
   </div>
  </section>

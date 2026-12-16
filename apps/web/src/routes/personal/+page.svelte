@@ -33,6 +33,7 @@
  let dirNueva = $state(false);
  let dirNuevo = $state({ nombre: '', email: '', password: '', rol: 'staff', profesion: '', telefono: '' });
  let dirFoto = $state('');
+let dirGuardando = $state(false);
  let camVisible = $state(false);
  let departamentos = $state([]);
  let cfgInstitucion = $state(null);
@@ -181,7 +182,9 @@
  function marcarPrincipal(i) { dirContactos = dirContactos.map((c, idx) => ({ ...c, principal: idx === i })); }
 
  async function guardarExpedienteDir() {
+ if (dirGuardando) return;
  formError = ''; formOk = '';
+ dirGuardando = true;
  try {
  const body = { estado_laboral: dirForm.estado_laboral || 'activo', contactos_emergencia: dirContactos, departamento_id: dirForm.departamento_id || null };
  for (const campos of Object.values(DIR_CAMPOS)) for (const [f] of campos) body[f] = dirForm[f] ?? '';
@@ -192,6 +195,7 @@
  formOk = 'Expediente guardado';
  api.historialPerfil(perfil.id).then((r) => { dirHistorial = r.historial || []; }).catch(() => {});
  } catch (e) { formError = e.message; }
+ finally { dirGuardando = false; }
  }
  async function cambiarEstadoLaboral(t, valor) {
  try {
@@ -213,7 +217,9 @@
  }
  async function agregarTrabajador(e) {
  e.preventDefault();
+ if (dirGuardando) return;
  formError = ''; formOk = '';
+ dirGuardando = true;
  try {
  const { trabajador } = await api.crearTrabajador(dirNuevo);
  directorio = [...directorio, trabajador].sort((a, b) => (a.nombre || '').localeCompare(b.nombre || ''));
@@ -221,6 +227,7 @@
  dirNueva = false;
  formOk = 'Trabajador registrado — ya puede iniciar sesión';
  } catch (err) { formError = err.message; }
+ finally { dirGuardando = false; }
  }
  const fmtFecha = (v) => v ? String(v).slice(0, 10) : '—';
 
@@ -315,7 +322,7 @@
  </div>
  <p class="muted small">Se creará la cuenta de acceso (ya aprobada) y el trabajador podrá iniciar sesión de inmediato.</p>
  <div class="btns">
- <button>Registrar trabajador</button>
+ <button disabled={dirGuardando}>{dirGuardando ? 'Registrando…' : 'Registrar trabajador'}</button>
  <button type="button" class="ghost" onclick={() => (dirNueva = false)}>Cancelar</button>
  </div>
  </form>
@@ -452,7 +459,7 @@
  {/if}
 
  <div class="btns">
- <button>Guardar expediente</button>
+ <button disabled={dirGuardando}>{dirGuardando ? 'Guardando…' : 'Guardar expediente'}</button>
  </div>
  </form>
  </div>

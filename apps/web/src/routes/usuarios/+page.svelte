@@ -60,6 +60,13 @@
     return c;
   });
 
+  let busy = $state(new Set());
+  function conBusy(id, fn) {
+    if (busy.has(id)) return;
+    busy = new Set(busy).add(id);
+    Promise.resolve(fn()).finally(() => { const s = new Set(busy); s.delete(id); busy = s; });
+  }
+
   async function cambiarEstado(p, estado) {
     try {
       await api.actualizarPerfil(p.id, { estado });
@@ -162,7 +169,7 @@
                   {#if esCuentaAdmin(p)}
                     <span class="chip admin">Directivo</span>
                   {:else}
-                    <select class="sel-rol" value={p.rol} onchange={(e) => cambiarRol(p, e.target.value)}>
+                    <select class="sel-rol" value={p.rol} disabled={busy.has(p.id)} onchange={(e) => conBusy(p.id, () => cambiarRol(p, e.target.value))}>
                       {#each ROLES.filter(([k]) => k !== 'admin') as [k, t]}<option value={k}>{t}</option>{/each}
                     </select>
                   {/if}
@@ -171,16 +178,16 @@
                 <td class="fecha">{fmtFecha(p.created_at)}</td>
                 <td class="acciones">
                   {#if p.estado === 'pendiente' && !esCuentaAdmin(p)}
-                    <button class="mini ok" onclick={() => cambiarEstado(p, 'aprobado')}><Icon name="check" size={12} /> Aprobar</button>
-                    <button class="mini danger" onclick={() => cambiarEstado(p, 'rechazado')}><Icon name="alert" size={12} /> Rechazar</button>
+                    <button class="mini ok" disabled={busy.has(p.id)} onclick={() => conBusy(p.id, () => cambiarEstado(p, 'aprobado'))}><Icon name="check" size={12} /> Aprobar</button>
+                    <button class="mini danger" disabled={busy.has(p.id)} onclick={() => conBusy(p.id, () => cambiarEstado(p, 'rechazado'))}><Icon name="alert" size={12} /> Rechazar</button>
                   {:else if p.estado === 'aprobado' && !esCuentaAdmin(p)}
-                    <button class="mini" onclick={() => cambiarEstado(p, 'rechazado')}>Suspender</button>
+                    <button class="mini" disabled={busy.has(p.id)} onclick={() => conBusy(p.id, () => cambiarEstado(p, 'rechazado'))}>Suspender</button>
                   {:else if p.estado === 'rechazado' && !esCuentaAdmin(p)}
-                    <button class="mini ok" onclick={() => cambiarEstado(p, 'aprobado')}>Reactivar</button>
+                    <button class="mini ok" disabled={busy.has(p.id)} onclick={() => conBusy(p.id, () => cambiarEstado(p, 'aprobado'))}>Reactivar</button>
                   {/if}
                   <button class="mini" onclick={() => abrirHistorial(p)}>Historial</button>
                   {#if !esCuentaAdmin(p)}
-                    <button class="mini danger" onclick={() => (confirmDelete = p)}>Eliminar</button>
+                    <button class="mini danger" disabled={busy.has(p.id)} onclick={() => (confirmDelete = p)}>Eliminar</button>
                   {/if}
                 </td>
               </tr>
@@ -226,7 +233,7 @@
     <div class="m-head"><b>Eliminar usuario</b><button class="x" onclick={() => (confirmDelete = null)}>✕</button></div>
     <p>¿Eliminar la cuenta de <b>{confirmDelete.nombre || confirmDelete.email}</b>? Se borrará su acceso y su perfil. Esta acción no se puede deshacer.</p>
     <div class="acciones">
-      <button class="btn-rojo" onclick={() => eliminar(confirmDelete)}>Sí, eliminar</button>
+      <button class="btn-rojo" disabled={busy.has(confirmDelete.id)} onclick={() => conBusy(confirmDelete.id, () => eliminar(confirmDelete))}>Sí, eliminar</button>
       <button class="btn-gris" onclick={() => (confirmDelete = null)}>Cancelar</button>
     </div>
   </div>
@@ -296,6 +303,7 @@
     margin-right: 5px; font-family: inherit;
   }
   .mini:hover { border-color: #b8932f; color: #8a6d1f; }
+  .mini:disabled, .sel-rol:disabled { opacity: .55; cursor: default; }
   .mini.ok { background: #e8f7ef; border-color: #a9dcc0; color: #14663f; }
   .mini.danger { background: #fdecea; border-color: #e8b4b0; color: #c0392b; }
   .sel-rol { padding: 5px 8px; font-size: 12px; }

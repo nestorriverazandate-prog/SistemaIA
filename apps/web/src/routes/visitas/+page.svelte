@@ -48,15 +48,19 @@
     } catch (e) { error = e.message; }
   }
 
+  let asignando = $state(false);
   async function asignar(e) {
     e.preventDefault();
+    if (asignando) return;
     error = ''; msg = '';
+    asignando = true;
     try {
       await api.crearVisita(form);
       msg = 'Visita asignada';
       form = { ...form, paciente_id: '', trabajador_id: '', hora_programada: '' };
       await cargar();
     } catch (err) { error = err.message; }
+    finally { asignando = false; }
   }
 
   async function cancelarVisita(v) {
@@ -109,8 +113,11 @@
   }
   function quitarFotoNota(i) { notaFotos = notaFotos.filter((_, idx) => idx !== i); }
 
+  let guardandoNota = $state(false);
   async function guardarNota(v) {
+    if (guardandoNota) return;
     error = ''; notaMsg = '';
+    guardandoNota = true;
     try {
       await api.notaVisita(v.id, { ...notaForm, fotos: notaFotos });
       notaMsg = 'Nota de atención enviada — el directivo fue notificado';
@@ -118,6 +125,7 @@
       notaForm = { actividades: '', observaciones: '', evolucion: '', incidencias: '', recomendaciones: '', material: '', sesion: '', especialidad: '' };
       notaFotos = [];
     } catch (e) { error = e.message; }
+    finally { guardandoNota = false; }
   }
 
   async function reportarGps(v) {
@@ -236,7 +244,7 @@
                 </td>
                 <td><input type="number" min="15" max="480" bind:value={form.duracion_estimada_min} /></td>
                 <td><input type="number" min="10" max="500" bind:value={form.radio_m} /></td>
-                <td><button>Agendar</button></td>
+                <td><button disabled={asignando}>{asignando ? 'Agendando…' : 'Agendar'}</button></td>
               </tr>
             </tbody>
           </table>
@@ -343,7 +351,7 @@
                 </div>
               {/if}
               {#if notaMsg}<p class="ok">{notaMsg}</p>{/if}
-              <button onclick={() => guardarNota(v)}>Guardar nota</button>
+              <button disabled={guardandoNota} onclick={() => guardarNota(v)}>{guardandoNota ? 'Guardando…' : 'Guardar nota'}</button>
             </div>
           {/if}
         </section>

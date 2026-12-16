@@ -62,8 +62,11 @@
     guardandoCfg = false;
   }
 
+  let guardandoDepto = $state(false);
   async function crearDepto(e) {
     e.preventDefault(); error = ''; aviso = '';
+    if (guardandoDepto) return;
+    guardandoDepto = true;
     try {
       const r = await api.crearDepartamento(nuevoDepto);
       departamentos = [...departamentos, r.departamento].sort((a, b) => a.nombre.localeCompare(b.nombre));
@@ -71,6 +74,7 @@
       aviso = 'Departamento creado';
       setTimeout(() => (aviso = ''), 3000);
     } catch (err) { error = err.message || 'No se pudo crear'; }
+    finally { guardandoDepto = false; }
   }
 
   async function toggleDepto(d) {
@@ -83,6 +87,8 @@
 
   async function guardarDepto(e, d) {
     e.preventDefault(); error = '';
+    if (guardandoDepto) return;
+    guardandoDepto = true;
     try {
       const r = await api.actualizarDepartamento(d.id, { nombre: d.nombre, descripcion: d.descripcion });
       const i = departamentos.findIndex((x) => x.id === d.id);
@@ -91,6 +97,7 @@
       aviso = 'Departamento actualizado';
       setTimeout(() => (aviso = ''), 3000);
     } catch (err) { error = err.message || 'No se pudo guardar'; }
+    finally { guardandoDepto = false; }
   }
 
   const deptosVisibles = $derived(mostrarInactivos ? departamentos : departamentos.filter((d) => d.activo));
@@ -145,7 +152,7 @@
         <form onsubmit={crearDepto} class="row-form">
           <input placeholder="Nombre del departamento" bind:value={nuevoDepto.nombre} required />
           <input placeholder="Descripción (opcional)" bind:value={nuevoDepto.descripcion} />
-          <button class="btn-sec">Agregar</button>
+          <button class="btn-sec" disabled={guardandoDepto}>{guardandoDepto ? 'Guardando…' : 'Agregar'}</button>
         </form>
         <ul class="lista">
           {#each deptosVisibles as d (d.id)}
@@ -154,7 +161,7 @@
                 <form class="edit" onsubmit={(e) => guardarDepto(e, d)}>
                   <input bind:value={d.nombre} required />
                   <input bind:value={d.descripcion} placeholder="Descripción" />
-                  <button class="mini ok">Guardar</button>
+                  <button class="mini ok" disabled={guardandoDepto}>{guardandoDepto ? 'Guardando…' : 'Guardar'}</button>
                   <button type="button" class="mini" onclick={() => (editDepto = null)}>Cancelar</button>
                 </form>
               {:else}

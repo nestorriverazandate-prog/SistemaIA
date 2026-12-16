@@ -63,14 +63,18 @@
   try { await cargarExpediente(id); } catch (e) { error = e.message; }
  }
 
+ let pagoGuardando = $state(false);
  async function registrarPago() {
+  if (pagoGuardando) return;
   pagoMsg = '';
+  pagoGuardando = true;
   try {
    await api.crearPago({ paciente_id: exp.paciente.id, ...pagoForm, monto: Number(pagoForm.monto) });
    pagoMsg = 'Cobro registrado';
    pagoForm = { monto: '', fecha: new Date().toISOString().slice(0, 10), metodo: '', estado: 'pagado', periodo: '', notas: '' };
    await cargar();
   } catch (e) { pagoMsg = e.message; }
+  finally { pagoGuardando = false; }
  }
 
  async function guardarPlan() {
@@ -275,7 +279,7 @@
    <select bind:value={pagoForm.metodo}><option value="">Método</option><option>Efectivo</option><option>Transferencia</option><option>Tarjeta</option><option>Otro</option></select>
    <select bind:value={pagoForm.estado}><option value="pagado">Pagado</option><option value="pendiente">Pendiente</option></select>
    <input bind:value={pagoForm.periodo} placeholder="Periodo (ej: 2025-01)" />
-   <button class="mini" onclick={registrarPago}>Guardar</button>
+   <button class="mini" disabled={pagoGuardando || !pagoForm.monto} onclick={registrarPago}>{pagoGuardando ? 'Guardando…' : 'Guardar'}</button>
   </div>
   {#if pagoMsg}<p class="muted small">{pagoMsg}</p>{/if}
   <h4>Historial de cobros</h4>
