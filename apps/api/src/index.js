@@ -1149,8 +1149,8 @@ app.get('/api/trabajadores', requireUser, async (req, res) => {
   try {
     const { data, error } = await supabase
       .from('perfiles')
-      .select('id, email, nombre, rol')
-      .in('rol', ['staff', 'paciente'])
+      .select('id, email, nombre, rol, profesion, especialidad')
+      .in('rol', ['staff', 'cuidador', 'coordinador', 'paciente'])
       .eq('estado', 'aprobado')
       .order('nombre');
     if (error) throw error;

@@ -2,6 +2,7 @@
  import { onMount, tick } from 'svelte';
  import { api, getToken, setToken } from '$lib/api';
  import Valoraciones from '$lib/Valoraciones.svelte';
+ import PlanAtencion from '$lib/PlanAtencion.svelte';
 
  let perfil = $state(null);
  let loading = $state(true);
@@ -52,6 +53,7 @@
   for (const e of (exped.evidencias || []).slice(0, 80)) {
    api.evidenciaUrl(e.id).then((r) => { evUrls = { ...evUrls, [e.id]: r.url }; }).catch(() => {});
   }
+  api.ecePlanes(id).then((r) => { planesAtencion = r.planes || []; }).catch(() => { planesAtencion = []; });
  }
 
  async function abrirPaciente(id) {
@@ -64,6 +66,7 @@
  }
 
  let pagoGuardando = $state(false);
+ let planesAtencion = $state([]);
  async function registrarPago() {
   if (pagoGuardando) return;
   pagoMsg = '';
@@ -246,14 +249,19 @@
 
  {#if tab === 'plan'}
  <section class="card">
-  <h3>Plan de atención interdisciplinario</h3>
-  <p class="muted small">Objetivos generales y particulares por disciplina. {esAdmin ? 'Solo el directivo puede editarlo.' : 'Consulta de solo lectura.'}</p>
-  {#if esAdmin}
-   <textarea bind:value={plan} rows="8" placeholder="Objetivos generales del plan…&#10;&#10;Por disciplina:&#10;• Gerontología: …&#10;• Psicología: …&#10;• Nutrición: …"></textarea>
-   <button class="mini" onclick={guardarPlan} disabled={planSaving}>{planSaving ? 'Guardando…' : 'Guardar plan'}</button>
-  {:else}
-   <div class="plan-view">{plan || 'Sin plan de atención registrado'}</div>
-  {/if}
+  <h3>Plan de atención gerontológica</h3>
+  <p class="muted small">Plan individualizado construido desde el catálogo de intervenciones por área. La edición corresponde a gerontología o medicina; el directivo puede consultarlo.</p>
+  <PlanAtencion pacienteId={exp.paciente.id} pacienteNombre={`${exp.paciente.nombre || ''} ${exp.paciente.apellido || ''}`.trim()} planes={planesAtencion} {perfil}
+   onGuardado={async () => { try { planesAtencion = (await api.ecePlanes(exp.paciente.id)).planes || []; } catch {} }} />
+  <details class="seccion" style="margin-top:.8rem">
+   <summary class="muted small">Notas del plan (texto libre)</summary>
+   {#if esAdmin}
+    <textarea bind:value={plan} rows="5" placeholder="Observaciones generales del plan…"></textarea>
+    <button class="mini" onclick={guardarPlan} disabled={planSaving}>{planSaving ? 'Guardando…' : 'Guardar notas'}</button>
+   {:else}
+    <div class="plan-view">{plan || 'Sin notas registradas'}</div>
+   {/if}
+  </details>
   {#if DISCIPLINAS.length}
    <p class="muted small">Disciplinas del equipo: {DISCIPLINAS.join(' · ')}</p>
   {/if}

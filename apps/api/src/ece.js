@@ -654,6 +654,55 @@ export function registerEceRoutes(app, { supabase, supabaseAuth, requireUser, is
   // =====================================================================
   const permitePlan = (req) => esAdmin(req) || [...ambitosEfectivos(req)].some((a) => ['gerontologia', 'medico'].includes(a));
 
+  // =====================================================================
+  // Catálogo de intervenciones del plan de atención (editable por admin)
+  // =====================================================================
+  app.get('/api/plan-catalogo', requireUser, async (req, res) => {
+    try {
+      const { data, error } = await supabase.from('plan_catalogo').select('*').eq('activo', true).order('area').order('orden');
+      if (error) throw error;
+      res.json({ catalogo: data || [] });
+    } catch { res.json({ catalogo: [] }); }
+  });
+
+  app.get('/api/plan-catalogo/admin', requireUser, async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo puede administrar el catálogo' });
+    try {
+      const { data, error } = await supabase.from('plan_catalogo').select('*').order('area').order('orden');
+      if (error) throw error;
+      res.json({ catalogo: data || [] });
+    } catch (e) { res.status(500).json({ error: 'Error' }); }
+  });
+
+  app.post('/api/plan-catalogo', requireUser, async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo puede administrar el catálogo' });
+    try {
+      const { area, nombre, orden } = req.body || {};
+      if (!area || !nombre) return res.status(400).json({ error: 'area y nombre requeridos' });
+      const { data, error } = await supabase.from('plan_catalogo').insert({
+        area: String(area).slice(0, 120), nombre: String(nombre).slice(0, 200),
+        orden: Number(orden) || 0
+      }).select().single();
+      if (error) throw error;
+      res.status(201).json({ item: data });
+    } catch (e) { res.status(500).json({ error: e.code === '23505' ? 'Ya existe esa intervención en el área' : 'Error' }); }
+  });
+
+  app.patch('/api/plan-catalogo/:id', requireUser, async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo puede administrar el catálogo' });
+    try {
+      const update = {};
+      if (req.body.area != null) update.area = String(req.body.area).slice(0, 120);
+      if (req.body.nombre != null) update.nombre = String(req.body.nombre).slice(0, 200);
+      if (req.body.orden != null) update.orden = Number(req.body.orden) || 0;
+      if (req.body.activo != null) update.activo = !!req.body.activo;
+      if (!Object.keys(update).length) return res.status(400).json({ error: 'Nada que actualizar' });
+      const { data, error } = await supabase.from('plan_catalogo').update(update).eq('id', req.params.id).select().single();
+      if (error) throw error;
+      res.json({ item: data });
+    } catch (e) { res.status(500).json({ error: 'Error' }); }
+  });
+
   app.get('/api/ece/planes', requireUser, async (req, res) => {
     try {
       const pacienteId = req.query.paciente_id;
@@ -667,7 +716,7 @@ export function registerEceRoutes(app, { supabase, supabaseAuth, requireUser, is
 
   app.post('/api/ece/planes', requireUser, async (req, res) => {
     try {
-      const { paciente_id, titulo, objetivos, intervenciones } = req.body || {};
+      const { paciente_id, titulo, objetivos, intervenciones, valoracion, evaluacion } = req.body || {};
       if (!paciente_id) return res.status(400).json({ error: 'paciente_id requerido' });
       if (!(await puedeLeerEce(req, paciente_id))) return denegar(req, res, 'plan', { paciente_id });
       if (!permitePlan(req)) return denegar(req, res, 'plan', { paciente_id }, 'Solo gerontología o medicina puede elaborar el plan de atención');
@@ -677,6 +726,8 @@ export function registerEceRoutes(app, { supabase, supabaseAuth, requireUser, is
         titulo: titulo ? String(titulo).slice(0, 200) : 'Plan individualizado de atención',
         objetivos: Array.isArray(objetivos) ? objetivos.slice(0, 50) : [],
         intervenciones: Array.isArray(intervenciones) ? intervenciones.slice(0, 100) : [],
+        valoracion: valoracion && typeof valoracion === 'object' ? valoracion : {},
+        evaluacion: evaluacion && typeof evaluacion === 'object' ? evaluacion : {},
         autor_id: req.user.id, autor_nombre: req.user?.perfil?.nombre || req.user.email
       }).select().single();
       if (error) throw error;
@@ -695,9 +746,11 @@ export function registerEceRoutes(app, { supabase, supabaseAuth, requireUser, is
       if (req.body.estado != null && ['vigente', 'suspendido', 'cerrado'].includes(req.body.estado)) update.estado = req.body.estado;
       if (req.body.objetivos != null) update.objetivos = Array.isArray(req.body.objetivos) ? req.body.objetivos.slice(0, 50) : [];
       if (req.body.intervenciones != null) update.intervenciones = Array.isArray(req.body.intervenciones) ? req.body.intervenciones.slice(0, 100) : [];
+      if (req.body.valoracion != null && typeof req.body.valoracion === 'object') update.valoracion = req.body.valoracion;
+      if (req.body.evaluacion != null && typeof req.body.evaluacion === 'object') update.evaluacion = req.body.evaluacion;
       if (!Object.keys(update).length) return res.status(400).json({ error: 'Nada que actualizar' });
       // Trazabilidad: la versión anterior queda en historial
-      const historial = [...(plan.historial || []), { version: plan.version, objetivos: plan.objetivos, intervenciones: plan.intervenciones, estado: plan.estado, updated_at: plan.updated_at }].slice(-20);
+      const historial = [...(plan.historial || []), { version: plan.version, objetivos: plan.objetivos, intervenciones: plan.intervenciones, valoracion: plan.valoracion, evaluacion: plan.evaluacion, estado: plan.estado, updated_at: plan.updated_at }].slice(-20);
       update.historial = historial;
       update.version = (plan.version || 1) + 1;
       const { data, error } = await supabase.from('ece_planes').update(update).eq('id', plan.id).select().single();
