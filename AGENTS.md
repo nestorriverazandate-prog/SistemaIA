@@ -34,3 +34,9 @@ npm start                   # servidor único API + frontend en :3001
 - Datos institucionales (`config_institucion`) alimentan PDFs del ECE, historia clínica imprimible, constancias y credenciales de personal.
 - Auditoría general (`acceso_auditoria`): login, registro, cambios de perfil, pacientes, pagos y emergencias. El ECE mantiene su propia bitácora (`ece_auditoria`).
 - Botón de pánico (`PanicButton.svelte` en Topbar): visible para todo usuario autenticado, detecta visita activa, comparte GPS, notifica a admins y escala a los 30 s.
+
+## Plan de atención gerontológico (schema-planes.sql)
+
+- **Requiere ejecutar `supabase/schema-planes.sql`**: tabla `plan_catalogo` (~72 intervenciones en 10 áreas, editable por admin vía `/api/plan-catalogo*`) y columnas `valoracion`/`evaluacion` (jsonb) en `ece_planes`.
+- Componente `apps/web/src/lib/PlanAtencion.svelte` — integrado en la pestaña "Plan de atención" de `/expediente`. Valoración inicial, catálogo por áreas colapsables con buscador, sugerencias según valoración (manuales, nunca automáticas), detalle por intervención (objetivos, frecuencia, duración, responsable del equipo, prioridad, estado, seguimiento), evaluación de resultados, historial de versiones e impresión.
+- Los planes se guardan en `ece_planes` (POST/PATCH `/api/ece/planes`, acepta `valoracion`/`evaluacion`); permisos: admin o ámbito `gerontologia`/`medico`; cada guardado crea versión con historial.
