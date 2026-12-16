@@ -95,7 +95,11 @@
   try { await api.obsGuardarDato({ ...formDato, valor: Number(formDato.valor), anio: formDato.anio ? Number(formDato.anio) : null }); msg = 'Dato demográfico registrado'; formDato = { indicador: '', grupo: '', valor: '', unidad: '', fuente: '', anio: '' }; await cargar(); }
   catch (e) { error = e.message; }
  }
- async function eliminar(tabla, id) { try { await api.obsEliminar(tabla, id); await cargar(); } catch (e) { error = e.message; } }
+ async function eliminar(tabla, id) {
+  const rotulos = { zonas: 'esta zona', servicios: 'este servicio', necesidades: 'esta necesidad', datos: 'este dato' };
+  if (!confirm(`¿Quitar ${rotulos[tabla] || 'este registro'} del observatorio?`)) return;
+  try { await api.obsEliminar(tabla, id); await cargar(); } catch (e) { error = e.message; }
+ }
 
  function exportarCSV() {
   if (!data) return;
