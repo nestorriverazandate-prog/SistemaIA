@@ -1149,7 +1149,7 @@ app.get('/api/trabajadores', requireUser, async (req, res) => {
   try {
     const { data, error } = await supabase
       .from('perfiles')
-      .select('id, email, nombre, rol, profesion, especialidad')
+      .select('id, email, nombre, rol, profesion, especialidad, puesto, id_laboral, departamento_id')
       .in('rol', ['staff', 'cuidador', 'coordinador', 'paciente'])
       .eq('estado', 'aprobado')
       .order('nombre');
@@ -4754,6 +4754,53 @@ app.post('/api/academia/admin/asistencia', requireUser, async (req, res) => {
   } catch (e) { res.status(500).json({ error: 'Error' }); }
 });
 
+// Genera documentos institucionales (constancias) para todos los aprobados de un curso
+app.post('/api/academia/admin/constancias-documento', requireUser, async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
+  try {
+    const { curso_id } = req.body || {};
+    if (!curso_id) return res.status(400).json({ error: 'curso_id requerido' });
+    const { data: curso } = await supabase.from('academia_cursos').select('*').eq('id', curso_id).maybeSingle();
+    if (!curso) return res.status(404).json({ error: 'Curso no encontrado' });
+    const { data: constancias } = await supabase.from('academia_constancias').select('*').eq('curso_id', curso_id);
+    if (!(constancias || []).length) return res.status(400).json({ error: 'El curso no tiene constancias de academia generadas (solo se emiten a quienes aprueban)' });
+    const empIds = [...new Set(constancias.map((c) => c.empleado_id))];
+    const { data: perfiles } = await supabase.from('perfiles').select('id, nombre').in('id', empIds);
+    const nomEmp = Object.fromEntries((perfiles || []).map((p) => [p.id, p.nombre]));
+    const creados = [], omitidos = [];
+    for (const c of constancias) {
+      const { data: dup } = await supabase.from('documentos_institucionales')
+        .select('id, folio').eq('tipo', 'constancia_capacitacion').eq('referencia_id', c.id).eq('estado', 'vigente').maybeSingle();
+      if (dup) { omitidos.push({ folio: dup.folio, motivo: 'ya existe' }); continue; }
+      const anio = new Date().getFullYear();
+      const { count } = await supabase.from('documentos_institucionales').select('id', { count: 'exact', head: true }).eq('tipo', 'constancia_capacitacion').gte('created_at', `${anio}-01-01`);
+      let folio = null;
+      for (let i = 0; i < 8 && !folio; i++) {
+        const f = `CON-${anio}-${String((count || 0) + 1 + creados.length + i).padStart(4, '0')}`;
+        const { data: ex } = await supabase.from('documentos_institucionales').select('id').eq('folio', f).maybeSingle();
+        if (!ex) folio = f;
+      }
+      const participante = nomEmp[c.empleado_id] || 'Participante';
+      const { data: doc, error } = await supabase.from('documentos_institucionales').insert({
+        folio, tipo: 'constancia_capacitacion', titular: participante,
+        referencia_tipo: 'academia_constancia', referencia_id: c.id,
+        datos: {
+          participante, curso: curso.titulo, horas: c.horas || curso.horas || null,
+          calificacion: c.calificacion ?? null, fecha: curso.fecha_fin || curso.fecha_inicio || null,
+          instructor: curso.instructor || null, modalidad: curso.modalidad || 'virtual',
+          tipo_doc: 'constancia', plantilla: 'acreditacion',
+          firmante1: 'Director Institucional', firmante2: 'Responsable Académico',
+          academia_folio: c.folio || null
+        },
+        generado_por: req.user.id, generado_por_nombre: req.user?.perfil?.nombre || req.user.email
+      }).select().single();
+      if (error) { omitidos.push({ motivo: error.message }); continue; }
+      creados.push(doc);
+    }
+    res.json({ creados: creados.length, omitidos, documentos: creados });
+  } catch (e) { console.error('constancias-documento:', e); res.status(500).json({ error: 'Error al generar constancias' }); }
+});
+
 app.get('/api/academia/admin/eventos', requireUser, async (req, res) => {
   if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo' });
   try {
@@ -6889,6 +6936,131 @@ app.patch('/api/configuracion', requireUser, async (req, res) => {
     console.error('PATCH /api/configuracion:', e);
     res.status(500).json({ error: 'Error al guardar configuración' });
   }
+});
+
+// =====================================================================
+// DOCUMENTOS INSTITUCIONALES — constancias y credenciales (CR80 / carta)
+// Folio único + QR de verificación pública (sin datos clínicos).
+// =====================================================================
+const TIPOS_DOC = {
+  constancia_capacitacion: { prefijo: 'CON', campos: ['participante', 'curso', 'horas', 'fecha', 'instructor', 'modalidad', 'tipo_doc'] },
+  credencial_paciente: { prefijo: 'CNP', campos: ['paciente_id', 'folio_paciente'] },
+  credencial_trabajador: { prefijo: 'CNT', campos: ['trabajador_id'] }
+};
+
+async function folioDocumento(tipo) {
+  const anio = new Date().getFullYear();
+  const { count } = await supabase.from('documentos_institucionales')
+    .select('id', { count: 'exact', head: true }).eq('tipo', tipo).gte('created_at', `${anio}-01-01`);
+  const pref = TIPOS_DOC[tipo].prefijo;
+  for (let i = 0; i < 8; i++) {
+    const folio = `${pref}-${anio}-${String((count || 0) + 1 + i).padStart(4, '0')}`;
+    const { data } = await supabase.from('documentos_institucionales').select('id').eq('folio', folio).maybeSingle();
+    if (!data) return folio;
+  }
+  throw new Error('No se pudo generar folio');
+}
+
+app.get('/api/documentos', requireUser, async (req, res) => {
+  try {
+    const rol = req.user?.perfil?.rol;
+    if (!['admin', 'staff', 'coordinador'].includes(rol)) return res.status(403).json({ error: 'Sin permiso' });
+    let q = supabase.from('documentos_institucionales').select('*').order('created_at', { ascending: false }).limit(500);
+    if (req.query.tipo) q = q.eq('tipo', req.query.tipo);
+    if (req.query.estado) q = q.eq('estado', req.query.estado);
+    if (req.query.q) q = q.or(`folio.ilike.%${req.query.q}%,titular.ilike.%${req.query.q}%`);
+    const { data, error } = await q;
+    if (error) throw error;
+    res.json({ documentos: data || [] });
+  } catch (e) { console.error('GET documentos:', e); res.status(500).json({ error: 'Error' }); }
+});
+
+app.get('/api/documentos/verificar', requireUser, async (req, res) => {
+  try {
+    const { data } = await supabase.from('documentos_institucionales').select('*').eq('folio', String(req.query.f || '')).maybeSingle();
+    if (!data) return res.status(404).json({ error: 'Documento no encontrado' });
+    res.json({ documento: data });
+  } catch (e) { res.status(500).json({ error: 'Error' }); }
+});
+
+app.post('/api/documentos', requireUser, async (req, res) => {
+  try {
+    const rol = req.user?.perfil?.rol;
+    if (!['admin', 'staff', 'coordinador'].includes(rol)) return res.status(403).json({ error: 'Sin permiso' });
+    const { tipo, datos, titular, referencia_tipo, referencia_id } = req.body || {};
+    if (!TIPOS_DOC[tipo]) return res.status(400).json({ error: 'Tipo de documento inválido' });
+    if (!datos || typeof datos !== 'object') return res.status(400).json({ error: 'datos requerido' });
+    // Validaciones mínimas por tipo
+    if (tipo === 'constancia_capacitacion' && (!datos.participante || !datos.curso)) return res.status(400).json({ error: 'participante y curso son requeridos' });
+    if (tipo === 'credencial_paciente' && !datos.paciente_id) return res.status(400).json({ error: 'paciente_id requerido' });
+    if (tipo === 'credencial_trabajador' && !datos.trabajador_id) return res.status(400).json({ error: 'trabajador_id requerido' });
+    // Evitar duplicar credencial vigente del mismo titular/tipo
+    if (referencia_id) {
+      const { data: dup } = await supabase.from('documentos_institucionales')
+        .select('id, folio').eq('tipo', tipo).eq('referencia_id', referencia_id).eq('estado', 'vigente').limit(1);
+      if (dup?.length) return res.status(409).json({ error: 'Ya existe un documento vigente', documento: dup[0] });
+    }
+    const folio = await folioDocumento(tipo);
+    const { data, error } = await supabase.from('documentos_institucionales').insert({
+      folio, tipo, datos, titular: titular ? String(titular).slice(0, 200) : null,
+      referencia_tipo: referencia_tipo || null, referencia_id: referencia_id || null,
+      generado_por: req.user.id, generado_por_nombre: req.user?.perfil?.nombre || req.user.email
+    }).select().single();
+    if (error) throw error;
+    res.status(201).json({ documento: data });
+  } catch (e) { console.error('POST documentos:', e); res.status(500).json({ error: 'Error al generar documento' }); }
+});
+
+app.patch('/api/documentos/:id', requireUser, async (req, res) => {
+  try {
+    const { data: doc } = await supabase.from('documentos_institucionales').select('*').eq('id', req.params.id).maybeSingle();
+    if (!doc) return res.status(404).json({ error: 'Documento no encontrado' });
+    const esAdminDoc = isAdmin(req);
+    // Renovar: crea un documento nuevo con los mismos datos y nuevo folio
+    if (req.body.accion === 'renovar') {
+      if (!['admin', 'staff'].includes(req.user?.perfil?.rol)) return res.status(403).json({ error: 'Sin permiso' });
+      const folio = await folioDocumento(doc.tipo);
+      const { data: nuevo, error } = await supabase.from('documentos_institucionales').insert({
+        folio, tipo: doc.tipo, datos: doc.datos, titular: doc.titular,
+        referencia_tipo: doc.referencia_tipo, referencia_id: doc.referencia_id,
+        renovado_de: doc.id, generado_por: req.user.id,
+        generado_por_nombre: req.user?.perfil?.nombre || req.user.email
+      }).select().single();
+      if (error) throw error;
+      return res.status(201).json({ documento: nuevo });
+    }
+    // Cancelar / reactivar: solo admin
+    if (!esAdminDoc) return res.status(403).json({ error: 'Solo el directivo puede cancelar documentos' });
+    const update = {};
+    if (['vigente', 'cancelado'].includes(req.body.estado)) update.estado = req.body.estado;
+    if (req.body.motivo_cancelacion !== undefined) update.motivo_cancelacion = req.body.motivo_cancelacion ? String(req.body.motivo_cancelacion).slice(0, 500) : null;
+    if (!Object.keys(update).length) return res.status(400).json({ error: 'Nada que actualizar' });
+    const { data, error } = await supabase.from('documentos_institucionales').update(update).eq('id', doc.id).select().single();
+    if (error) throw error;
+    res.json({ documento: data });
+  } catch (e) { console.error('PATCH documentos:', e); res.status(500).json({ error: 'Error' }); }
+});
+
+// Verificación pública del documento (sin datos clínicos ni personales sensibles)
+app.get('/api/verificar-documento', async (req, res) => {
+  try {
+    const f = String(req.query.f || '').trim();
+    if (!f) return res.status(400).json({ error: 'Folio requerido' });
+    const { data: doc } = await supabase.from('documentos_institucionales')
+      .select('folio, tipo, titular, datos, estado, created_at').eq('folio', f).maybeSingle();
+    if (!doc) return res.status(404).json({ error: 'Documento no encontrado' });
+    const { data: cfg } = await supabase.from('config_institucion').select('nombre_agencia').eq('id', true).maybeSingle();
+    res.json({
+      valido: doc.estado === 'vigente',
+      tipo: doc.tipo,
+      folio: doc.folio,
+      titular: doc.titular || doc.datos?.participante || doc.datos?.nombre || null,
+      detalle: doc.tipo === 'constancia_capacitacion' ? (doc.datos?.curso || null) : null,
+      fecha: doc.created_at,
+      emisor: cfg?.nombre_agencia || 'Agencia Gerontológica Integral',
+      estado: doc.estado
+    });
+  } catch (e) { res.status(500).json({ error: 'Error' }); }
 });
 
 export default app;

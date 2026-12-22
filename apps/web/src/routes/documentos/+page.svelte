@@ -1,0 +1,312 @@
+<script>
+ import { onMount } from 'svelte';
+ import { api, getToken, setToken } from '$lib/api.js';
+ import QRCode from 'qrcode';
+
+ let perfil = $state(null);
+ let docs = $state([]);
+ let pacientes = $state([]);
+ let trabajadores = $state([]);
+ let departamentos = $state([]);
+ let cfg = $state(null);
+ let loading = $state(true);
+ let error = $state('');
+ let msg = $state('');
+ let filtroTipo = $state('');
+ let filtroQ = $state('');
+ let disenando = $state(false);
+ let formSaving = $state(false);
+ let ultimoDoc = $state(null);
+
+ const esAdmin = $derived(perfil?.rol === 'admin');
+ const puedeDoc = $derived(['admin', 'staff', 'coordinador'].includes(perfil?.rol));
+ const nombreAgencia = $derived(cfg?.nombre_agencia || 'Agencia Gerontológica Integral');
+
+ let form = $state(null);
+ function abrirDiseno(tipo) {
+  form = {
+   tipo,
+   // constancia
+   participante: '', curso: '', horas: '', fecha: '', instructor: '', modalidad: 'presencial',
+   tipo_doc: 'constancia', plantilla: 'acreditacion', firmante1: 'Director Institucional', firmante2: 'Responsable Académico',
+   // credenciales
+   paciente_id: '', trabajador_id: '', vigencia_anios: 1
+  };
+  disenando = true; error = ''; msg = '';
+ }
+
+ async function cargar() {
+  try {
+   const params = new URLSearchParams();
+   if (filtroTipo) params.set('tipo', filtroTipo);
+   if (filtroQ.trim()) params.set('q', filtroQ.trim());
+   const r = await api.documentos('?' + params.toString());
+   docs = r.documentos || [];
+  } catch (e) { error = e.message; }
+ }
+ async function cargarCatalogos() {
+  try {
+   const [p, t, d, c] = await Promise.all([
+    api.pacientes().catch(() => ({ pacientes: [] })),
+    api.trabajadores().catch(() => ({ trabajadores: [] })),
+    api.departamentos().catch(() => ({ departamentos: [] })),
+    api.configuracion().catch(() => ({ configuracion: null }))
+   ]);
+   pacientes = p.pacientes || p || [];
+   trabajadores = (t.trabajadores || []).filter((x) => ['staff', 'cuidador', 'coordinador'].includes(x.rol));
+   departamentos = d.departamentos || [];
+   cfg = c.configuracion;
+  } catch {}
+ }
+
+ async function generar() {
+  if (formSaving || !form) return;
+  formSaving = true; error = ''; msg = '';
+  try {
+   let body;
+   if (form.tipo === 'constancia_capacitacion') {
+    body = { tipo: form.tipo, titular: form.participante, datos: {
+     participante: form.participante, curso: form.curso, horas: form.horas || null,
+     fecha: form.fecha || null, instructor: form.instructor || null, modalidad: form.modalidad,
+     tipo_doc: form.tipo_doc, plantilla: form.plantilla,
+     firmante1: form.firmante1, firmante2: form.firmante2
+    }};
+   } else if (form.tipo === 'credencial_paciente') {
+    const p = pacientes.find((x) => x.id === form.paciente_id);
+    if (!p) throw new Error('Selecciona un paciente');
+    body = { tipo: form.tipo, titular: `${p.nombre || ''} ${p.apellido || ''}`.trim(), referencia_tipo: 'paciente', referencia_id: p.id,
+     datos: { paciente_id: p.id, vigencia_anios: Number(form.vigencia_anios) || 1 } };
+   } else {
+    const t = trabajadores.find((x) => x.id === form.trabajador_id);
+    if (!t) throw new Error('Selecciona un trabajador');
+    body = { tipo: form.tipo, titular: t.nombre || t.email, referencia_tipo: 'perfil', referencia_id: t.id,
+     datos: { trabajador_id: t.id, vigencia_anios: Number(form.vigencia_anios) || 1 } };
+   }
+   const r = await api.crearDocumento(body);
+   ultimoDoc = r.documento;
+   disenando = false;
+   msg = `Documento generado: ${r.documento.folio}`;
+   await cargar();
+  } catch (e) { error = e.message; }
+  finally { formSaving = false; }
+ }
+
+ async function cancelarDoc(d) {
+  const motivo = prompt(`Motivo de cancelación de ${d.folio}:`);
+  if (motivo === null) return;
+  try { await api.actualizarDocumento(d.id, { estado: 'cancelado', motivo_cancelacion: motivo || null }); await cargar(); }
+  catch (e) { error = e.message; }
+ }
+ async function renovarDoc(d) {
+  if (!confirm(`¿Generar un documento nuevo (renovación) para ${d.titular || d.folio}?`)) return;
+  try { const r = await api.actualizarDocumento(d.id, { accion: 'renovar' }); msg = `Renovado: ${r.documento.folio}`; await cargar(); }
+  catch (e) { error = e.message; }
+ }
+ function verDoc(d) { window.open(`/documentos/vista?f=${d.folio}`, '_blank'); }
+
+ const conteos = $derived({
+  constancia_capacitacion: docs.filter((d) => d.tipo === 'constancia_capacitacion').length,
+  credencial_paciente: docs.filter((d) => d.tipo === 'credencial_paciente').length,
+  credencial_trabajador: docs.filter((d) => d.tipo === 'credencial_trabajador').length
+ });
+ const TARJETAS = [
+  { tipo: 'constancia_capacitacion', titulo: 'Constancias de capacitación', desc: 'Cursos, talleres y diplomados — formato carta horizontal con QR de verificación.', icono: '📜' },
+  { tipo: 'credencial_paciente', titulo: 'Credenciales de pacientes', desc: 'Credencial CR80 con foto, expediente y contacto de emergencia — frente y reverso.', icono: '🪪' },
+  { tipo: 'credencial_trabajador', titulo: 'Credenciales de trabajadores', desc: 'Credencial profesional CR80 con foto, puesto, departamento y vigencia.', icono: '💼' }
+ ];
+
+ onMount(async () => {
+  if (!getToken()) { loading = false; return; }
+  try {
+   const me = await api.me();
+   perfil = me.user?.perfil;
+   if (!perfil) { setToken(null); return; }
+   await Promise.all([cargar(), cargarCatalogos()]);
+  } catch { setToken(null); }
+  finally { loading = false; }
+ });
+</script>
+
+<svelte:head><title>Documentos institucionales — AGI</title></svelte:head>
+
+{#if loading}
+ <main class="card center"><p>Cargando…</p></main>
+{:else if !perfil}
+ <main class="card center"><p>Inicia sesión.</p><a href="/">Ir al inicio</a></main>
+{:else}
+<header>
+ <a class="brand" href="/"><img src="/logo.png" alt="AGI" /><div><span class="agency">{nombreAgencia}</span><h1>Documentos institucionales</h1></div></a>
+ <div><a class="ghost link" href={esAdmin ? '/' : '/mis-pacientes'}>Volver</a><button class="ghost" onclick={() => setToken(null)}>Salir</button></div>
+</header>
+
+<main class="layout">
+ {#if error}<p class="error">{error}</p>{/if}
+ {#if msg}<p class="ok">{msg}</p>{/if}
+
+ <section class="cards">
+  {#each TARJETAS as t (t.tipo)}
+   <article class="doc-card">
+    <div class="doc-ico">{t.icono}</div>
+    <h3>{t.titulo}</h3>
+    <p class="muted small">{t.desc}</p>
+    <p class="count"><b>{conteos[t.tipo] ?? 0}</b> documento(s) generados</p>
+    <div class="doc-btns">
+     {#if puedeDoc}<button class="mini ok" onclick={() => abrirDiseno(t.tipo)}>Diseñar</button>{/if}
+     <button class="mini ghost" onclick={() => { filtroTipo = filtroTipo === t.tipo ? '' : t.tipo; cargar(); }}>Ver documentos</button>
+    </div>
+   </article>
+  {/each}
+ </section>
+
+ {#if puedeDoc}
+ <button class="btn-principal" onclick={() => abrirDiseno('constancia_capacitacion')}>＋ Diseñar nuevo documento</button>
+ {/if}
+
+ <!-- Historial -->
+ <section class="card">
+  <div class="hist-head">
+   <h3>Historial de documentos</h3>
+   <div class="filtros">
+    <input placeholder="Buscar por nombre o folio…" bind:value={filtroQ} onkeydown={(e) => e.key === 'Enter' && cargar()} />
+    <select bind:value={filtroTipo} onchange={cargar}>
+     <option value="">Todos los tipos</option>
+     <option value="constancia_capacitacion">Constancias</option>
+     <option value="credencial_paciente">Credenciales de pacientes</option>
+     <option value="credencial_trabajador">Credenciales de trabajadores</option>
+    </select>
+    <button class="mini ghost" onclick={cargar}>Filtrar</button>
+   </div>
+  </div>
+  {#if docs.length === 0}<p class="muted">Sin documentos generados todavía.</p>{/if}
+  <table>
+   <thead><tr><th>Folio</th><th>Tipo</th><th>Titular</th><th>Generado</th><th>Estado</th><th></th></tr></thead>
+   <tbody>
+    {#each docs as d (d.id)}
+     <tr>
+      <td class="folio">{d.folio}</td>
+      <td>{d.tipo === 'constancia_capacitacion' ? 'Constancia' : d.tipo === 'credencial_paciente' ? 'Cred. paciente' : 'Cred. trabajador'}</td>
+      <td>{d.titular || '—'}</td>
+      <td class="muted small">{new Date(d.created_at).toLocaleDateString('es-MX')}<br />{d.generado_por_nombre || ''}</td>
+      <td><span class="chip estado-{d.estado}">{d.estado}</span></td>
+      <td class="acciones">
+       <button class="mini" onclick={() => verDoc(d)}>Ver / Imprimir</button>
+       {#if puedeDoc && d.estado === 'vigente'}<button class="mini ghost" onclick={() => renovarDoc(d)}>Renovar</button>{/if}
+       {#if esAdmin && d.estado === 'vigente'}<button class="mini warn" onclick={() => cancelarDoc(d)}>Cancelar</button>{/if}
+      </td>
+     </tr>
+    {/each}
+   </tbody>
+  </table>
+ </section>
+</main>
+
+<!-- Modal diseñador -->
+{#if disenando && form}
+ <div class="overlay" onclick={() => (disenando = false)}></div>
+ <div class="modal">
+  <div class="m-head"><b>{form.tipo === 'constancia_capacitacion' ? 'Constancia de capacitación' : form.tipo === 'credencial_paciente' ? 'Credencial de paciente' : 'Credencial de trabajador'}</b><button class="x" onclick={() => (disenando = false)}>✕</button></div>
+
+  {#if form.tipo === 'constancia_capacitacion'}
+   <div class="grid2">
+    <label>Tipo de documento<select bind:value={form.tipo_doc}><option value="constancia">Constancia</option><option value="diploma">Diploma</option><option value="asistencia">Constancia de asistencia</option></select></label>
+    <label>Plantilla<select bind:value={form.plantilla}><option value="acreditacion">Acreditación</option><option value="participacion">Participación</option><option value="asistencia">Asistencia</option></select></label>
+    <label class="span2">Nombre del participante *<input bind:value={form.participante} placeholder="Nombre completo" /></label>
+    <label class="span2">Curso / taller / diplomado *<input bind:value={form.curso} /></label>
+    <label>Horas<input type="number" min="1" bind:value={form.horas} /></label>
+    <label>Fecha de realización<input type="date" bind:value={form.fecha} /></label>
+    <label>Modalidad<select bind:value={form.modalidad}><option value="presencial">Presencial</option><option value="virtual">Virtual</option><option value="hibrida">Híbrida</option></select></label>
+    <label>Instructor<input bind:value={form.instructor} /></label>
+    <label>Firmante 1<input bind:value={form.firmante1} /></label>
+    <label>Firmante 2<input bind:value={form.firmante2} /></label>
+   </div>
+  {:else if form.tipo === 'credencial_paciente'}
+   <label>Paciente *
+    <select bind:value={form.paciente_id}>
+     <option value="">— Seleccionar —</option>
+     {#each pacientes as p (p.id)}<option value={p.id}>{p.nombre} {p.apellido}</option>{/each}
+    </select>
+   </label>
+   <label>Vigencia (años)<input type="number" min="1" max="10" bind:value={form.vigencia_anios} /></label>
+   <p class="muted small">Se recuperarán automáticamente nombre, foto, número de expediente y contacto de emergencia del expediente.</p>
+  {:else}
+   <label>Trabajador *
+    <select bind:value={form.trabajador_id}>
+     <option value="">— Seleccionar —</option>
+     {#each trabajadores as t (t.id)}<option value={t.id}>{t.nombre || t.email}{t.puesto ? ' — ' + t.puesto : ''}{t.id_laboral ? ' (#' + t.id_laboral + ')' : ''}</option>{/each}
+    </select>
+   </label>
+   <label>Vigencia (años)<input type="number" min="1" max="10" bind:value={form.vigencia_anios} /></label>
+   <p class="muted small">Se recuperarán foto, profesión, puesto, departamento y número de empleado del expediente del trabajador.</p>
+  {/if}
+
+  {#if error}<p class="error">{error}</p>{/if}
+  <div class="acciones-finales">
+   <button class="btn-principal" disabled={formSaving} onclick={generar}>{formSaving ? 'Generando…' : 'Generar documento'}</button>
+   <button class="ghost" onclick={() => (disenando = false)}>Cancelar</button>
+  </div>
+ </div>
+{/if}
+
+{#if ultimoDoc}
+ <div class="overlay" onclick={() => (ultimoDoc = null)}></div>
+ <div class="modal">
+  <div class="m-head"><b>Documento generado</b><button class="x" onclick={() => (ultimoDoc = null)}>✕</button></div>
+  <p><strong>{ultimoDoc.folio}</strong></p>
+  <div class="acciones-finales">
+   <button onclick={() => verDoc(ultimoDoc)}>Ver / Imprimir</button>
+   <button class="ghost" onclick={() => (ultimoDoc = null)}>Cerrar</button>
+  </div>
+ </div>
+{/if}
+{/if}
+
+<style>
+ header { display: flex; justify-content: space-between; align-items: center; padding: .8rem 2rem; background: oklch(0.3 0.05 222); color: #f2eee2; border-bottom: 3px solid oklch(0.7 0.1 78); flex-wrap: wrap; gap: .5rem; }
+ .brand { display: flex; align-items: center; gap: .8rem; text-decoration: none; color: inherit; }
+ .brand img { width: 44px; height: 44px; border-radius: 8px; }
+ .brand h1 { font-size: 1.1rem; margin: 0; }
+ .agency { font-size: .72rem; opacity: .8; }
+ header div { display: flex; gap: .5rem; align-items: center; }
+ .layout { padding: 1.2rem 2rem; max-width: 1100px; margin: 0 auto; }
+ .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+ .doc-card { background: #fff; border: 1px solid oklch(0.9 0.02 220); border-radius: 14px; padding: 1.1rem 1.2rem; }
+ .doc-ico { font-size: 1.8rem; }
+ .doc-card h3 { margin: .4rem 0 .2rem; font-size: 1rem; }
+ .count { font-size: .85rem; color: oklch(0.4 0.05 225); }
+ .count b { font-size: 1.1rem; }
+ .doc-btns { display: flex; gap: .4rem; margin-top: .6rem; }
+ .btn-principal { display: block; margin: .8rem auto 1.2rem; padding: .7rem 1.6rem; background: oklch(0.42 0.068 218); color: #f2eee2; border: 0; border-radius: 10px; font-weight: 700; cursor: pointer; }
+ .hist-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .6rem; }
+ .hist-head h3 { margin: 0; }
+ .filtros { display: flex; gap: .4rem; flex-wrap: wrap; }
+ .filtros input, .filtros select { padding: .4rem .6rem; border: 1px solid oklch(0.85 0.03 220); border-radius: 8px; font: inherit; font-size: .85rem; }
+ table { width: 100%; border-collapse: collapse; margin-top: .8rem; font-size: .85rem; }
+ th { text-align: left; font-size: .72rem; text-transform: uppercase; color: oklch(0.45 0.05 225); border-bottom: 2px solid oklch(0.9 0.02 220); padding: .4rem .3rem; }
+ td { padding: .5rem .3rem; border-bottom: 1px solid oklch(0.95 0.01 220); vertical-align: top; }
+ .folio { font-family: monospace; font-weight: 700; }
+ .acciones { display: flex; gap: .3rem; flex-wrap: wrap; }
+ .chip { font-size: .68rem; border-radius: 999px; padding: .1rem .5rem; background: oklch(0.93 0.03 150); }
+ .chip.cancelado { background: #f8d7da; color: #842029; }
+ .overlay { position: fixed; inset: 0; background: rgba(4,24,43,.5); z-index: 90; }
+ .modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(680px, 94vw); max-height: 88vh; overflow-y: auto; background: #fff; border-radius: 14px; padding: 1.2rem 1.4rem; z-index: 95; box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+ .m-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: .8rem; }
+ .m-head b { font-size: 1.05rem; }
+ .x { border: none; background: none; font-size: 1.1rem; cursor: pointer; color: #666; }
+ .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem; }
+ .grid2 label, .modal > label { display: flex; flex-direction: column; gap: .2rem; font-size: .82rem; font-weight: 600; margin-bottom: .6rem; }
+ .grid2 label.span2 { grid-column: 1 / -1; }
+ .modal input, .modal select { padding: .45rem .6rem; border: 1px solid oklch(0.85 0.03 220); border-radius: 8px; font: inherit; font-weight: 400; }
+ .acciones-finales { display: flex; gap: .5rem; margin-top: 1rem; }
+ button { padding: .5rem .9rem; border: 0; border-radius: 8px; background: oklch(0.42 0.068 218); color: #f2eee2; font-weight: 600; cursor: pointer; font-family: inherit; }
+ button.ghost, a.ghost { background: transparent; color: inherit; border: 1px solid oklch(0.55 0.05 222); text-decoration: none; display: inline-block; }
+ button.mini { padding: .3rem .7rem; font-size: .78rem; }
+ button.warn { background: #b91c1c; }
+ button.ok { background: #15803d; }
+ a.link { color: inherit; }
+ .error { color: oklch(0.55 0.2 27); }
+ .ok { color: #15803d; }
+ .muted { color: #777; }
+ .small { font-size: .82rem; }
+ .center { text-align: center; padding: 4rem; }
+ @media (max-width: 700px) { .layout { padding: .8rem; } .grid2 { grid-template-columns: 1fr; } }
+</style>

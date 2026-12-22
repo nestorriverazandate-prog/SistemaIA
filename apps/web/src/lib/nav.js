@@ -15,7 +15,7 @@ export const NAV = {
       { href: '/ece', label: 'Expediente clínico NOM-024-SSA3-2012', icon: 'doc' },
       { href: '/semaforo', label: 'Semáforo de riesgo', icon: 'gauge' },
       { href: '/paquetes', label: 'Paquetes y cobros', icon: 'box' },
-      { href: '/constancia', label: 'Constancias', icon: 'doc' }
+      { href: '/documentos', label: 'Documentos', icon: 'doc' }
     ]},
     { area: 'Atención profesional', items: [
       { href: '/agenda', label: 'Agenda', icon: 'calendar' },

@@ -164,6 +164,15 @@
   }
   function editarCurso(c) { editandoCurso = c; formCurso = { ...c }; subTab = 'cursos'; }
   async function eliminarCurso(c) { if (confirm('¿Eliminar "' + c.titulo + '"?')) { await api.raw('/api/academia/admin/curso', { method: 'POST', body: JSON.stringify({ id: c.id, estado: 'archivado' }) }); await cargar(); } }
+  async function generarConstancias(c) {
+    if (!confirm(`¿Generar documentos de constancia para los aprobados de "${c.titulo}"? Solo se emiten a quienes cumplieron los requisitos.`)) return;
+    msg = 'Generando constancias…';
+    try {
+      const r = await api.raw('/api/academia/admin/constancias-documento', { method: 'POST', body: JSON.stringify({ curso_id: c.id }) });
+      msg = `Constancias generadas: ${r.creados}${r.omitidos?.length ? ` · omitidas: ${r.omitidos.length}` : ''} — ver en Documentos institucionales`;
+      if (r.creados) window.open('/documentos', '_blank');
+    } catch (e) { msg = e.message; }
+  }
   async function agregarUnidad() {
     if (!nuevaUnidad.titulo || !cursoDetalle?.curso) return;
     await api.raw('/api/academia/admin/unidad', { method: 'POST', body: JSON.stringify({ ...nuevaUnidad, curso_id: cursoDetalle.curso.id }) });
@@ -479,6 +488,7 @@
                 <td class="acciones">
                   <button class="btn-mini" onclick={() => abrirCurso(c)}>Ver/Editar</button>
                   <button class="btn-mini" onclick={() => editarCurso(c)}>Editar</button>
+                  <button class="btn-mini" onclick={() => generarConstancias(c)}>Constancias</button>
                   <button class="btn-mini btn-danger" onclick={() => eliminarCurso(c)}>Archivar</button>
                 </td>
               </tr>
