@@ -7,7 +7,8 @@
  let visitas = $state([]);
  let pacientes = $state([]);
  let trabajadores = $state([]);
- let vista = $state('semana'); // dia | semana | mes
+ let vista = $state('semana'); // dia | semana | mes | profesional
+ let profSel = $state('');    // trabajador seleccionado en vista profesional
  let cursor = $state(new Date());
  let sel = $state(null); // visita seleccionada
  let notasSel = $state([]);
@@ -27,6 +28,10 @@
  function iso(d) { return d.toISOString().slice(0, 10); }
  function rango() {
   const c = new Date(cursor);
+  if (vista === 'profesional') {
+   const l = new Date(); l.setDate(l.getDate() + 60);
+   return { desde: iso(new Date()), hasta: iso(l) };
+  }
   if (vista === 'dia') return { desde: iso(c), hasta: iso(c) };
   if (vista === 'mes') {
    const f = new Date(c.getFullYear(), c.getMonth(), 1);
@@ -60,6 +65,7 @@
 
  async function abrirVisita(v) {
   sel = v; reprog = { nueva_fecha: v.fecha, nueva_hora: v.hora_programada || '', motivo: '' };
+ cierreForm = { actividades: '', evolucion: '' }; cierreMsg = '';
   notasSel = [];
   try { const n = await api.notasVisita(v.id); notasSel = n.notas || []; } catch {}
  }
@@ -81,6 +87,21 @@
     error = e.message;
    } else error = e.message;
   } finally { programando = false; }
+ }
+
+ let cierreForm = $state({ actividades: '', evolucion: '' });
+ let cierreEnviando = $state(false);
+ let cierreMsg = $state('');
+ async function cerrarVisita() {
+  if (!sel || cierreEnviando) return;
+  cierreEnviando = true; cierreMsg = '';
+  try {
+   await api.notaVisita(sel.id, { ...cierreForm });
+   await api.actualizarVisita(sel.id, { estado: 'finalizada' });
+   cierreMsg = 'Visita completada'; cierreForm = { actividades: '', evolucion: '' };
+   await cargar(); await abrirVisita({ ...sel });
+  } catch (e) { cierreMsg = 'Error: ' + e.message; }
+  finally { cierreEnviando = false; }
  }
 
  async function editarSerie(v) {
@@ -158,6 +179,16 @@
   return visitas.filter((v) => v.fecha === d && v.estado !== 'cancelada');
  }
  function porFecha(f) { return visitas.filter((v) => v.fecha === f).sort((a, b) => (a.hora_programada || '').localeCompare(b.hora_programada || '')); }
+ // Agenda de un profesional: visitas no canceladas de los próximos 60 días, agrupadas por día
+ const diasProf = $derived.by(() => {
+  const hoy = iso(new Date());
+  const vs = visitas
+   .filter((v) => v.trabajador_id === profSel && v.fecha >= hoy && v.estado !== 'cancelada')
+   .sort((a, b) => (a.fecha + (a.hora_programada || '')).localeCompare(b.fecha + (b.hora_programada || '')));
+  const map = new Map();
+  for (const v of vs) { if (!map.has(v.fecha)) map.set(v.fecha, []); map.get(v.fecha).push(v); }
+  return [...map.entries()].map(([fecha, vs2]) => ({ fecha, visitas: vs2 }));
+ });
  function nombreV(v) { return `${v.pacientes?.nombre || ''} ${v.pacientes?.apellido || ''}`.trim() || 'Paciente'; }
  function nombreT(v) { return v.perfiles?.nombre || v.perfiles?.email || 'Sin asignar'; }
  function discKey(d) {
@@ -184,8 +215,8 @@
   const start = new Date(primero); start.setDate(primero.getDate() - offset);
   return Array.from({ length: 42 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; });
  });
- const titulo = $derived(vista === 'dia' ? fmtFechaLarga(iso(cursor)) : vista === 'mes' ? cursor.toLocaleDateString('es-EC', { month: 'long', year: 'numeric' }) : `${diasSemana[0].toLocaleDateString('es-EC', { day: 'numeric', month: 'short' })} — ${diasSemana[6].toLocaleDateString('es-EC', { day: 'numeric', month: 'short', year: 'numeric' })}`);
- function navDir(d) { const c = new Date(cursor); c.setDate(c.getDate() + d * (vista === 'mes' ? 30 : vista === 'semana' ? 7 : 1)); if (vista === 'mes') c.setMonth(cursor.getMonth() + d); cursor = c; }
+ const titulo = $derived(vista === 'profesional' ? 'Próximas visitas por profesional' : vista === 'dia' ? fmtFechaLarga(iso(cursor)) : vista === 'mes' ? cursor.toLocaleDateString('es-EC', { month: 'long', year: 'numeric' }) : `${diasSemana[0].toLocaleDateString('es-EC', { day: 'numeric', month: 'short' })} — ${diasSemana[6].toLocaleDateString('es-EC', { day: 'numeric', month: 'short', year: 'numeric' })}`);
+ function navDir(d) { if (vista === 'profesional') return; const c = new Date(cursor); c.setDate(c.getDate() + d * (vista === 'mes' ? 30 : vista === 'semana' ? 7 : 1)); if (vista === 'mes') c.setMonth(cursor.getMonth() + d); cursor = c; }
  function irHoy() { cursor = new Date(); }
  function abrirForm(fecha, hora = '') {
   form = { paciente_id: '', trabajador_id: esEmpleado ? perfil.id : '', fecha: fecha || iso(new Date()), hora_programada: hora || '', duracion_estimada_min: 60, disciplina: '' };
@@ -199,9 +230,16 @@
    perfil = me.perfil;
    if (!perfil || perfil.estado === 'pendiente' || perfil.estado === 'rechazado') { loading = false; return; }
    await cargarCatalogos();
-   await cargar();
+   if (esEmpleado && perfil.id) profSel = perfil.id;
+   else if (trabajadores.length) profSel = trabajadores[0].id;
   } catch { setToken(null); }
   finally { loading = false; }
+ });
+
+ // Recargar al cambiar de vista o de periodo
+ $effect(() => {
+  vista; cursor; perfil;
+  if (perfil) cargar();
  });
  function logout() { setToken(null); window.location.href = '/'; }
 </script>
@@ -239,6 +277,7 @@
     <button class:active={vista === 'dia'} onclick={() => vista = 'dia'}>Día</button>
     <button class:active={vista === 'semana'} onclick={() => vista = 'semana'}>Semana</button>
     <button class:active={vista === 'mes'} onclick={() => vista = 'mes'}>Mes</button>
+    <button class:active={vista === 'profesional'} onclick={() => vista = 'profesional'}>Por profesional</button>
    </div>
   </div>
   <div class="controles2">
@@ -353,7 +392,39 @@
  </section>
  {/if}
 
- <!-- ===== Detalle de visita ===== -->
+ <!-- ===== Vista Por profesional ===== -->
+{#if vista === 'profesional'}
+ <section class="card prof-view">
+  <label class="prof-sel">Profesional
+   <select bind:value={profSel}>
+    <option value="">— Seleccionar —</option>
+    {#each trabajadores as t (t.id)}<option value={t.id}>{t.nombre || t.email}{t.profesion ? ' — ' + t.profesion : ''}</option>{/each}
+   </select>
+  </label>
+  {#if !profSel}
+   <p class="muted">Selecciona un profesional para ver su agenda de los próximos 60 días.</p>
+  {:else}
+   {#each diasProf as g (g.fecha)}
+    <h4 class="prof-dia">{fmtFechaLarga(g.fecha)}</h4>
+    {#each g.visitas as v (v.id)}
+     <button class="vis-card disc-{discKey(v.disciplina)}" onclick={() => abrirVisita(v)}>
+      <span class="hora">{v.hora_programada || '—'}</span>
+      <span class="v-info">
+       <strong>{nombreV(v)}</strong>
+       <span class="muted small">{v.disciplina || ''}{v.disciplina ? ' · ' : ''}{v.duracion_estimada_min || 60} min{v.modalidad && v.modalidad !== 'domicilio' ? ' · ' + v.modalidad : ''}</span>
+       {#if v.actividad}<span class="act-tag">{v.actividad}</span>{/if}
+      </span>
+      <span class="estado estado-{v.estado}">{v.estado}</span>
+     </button>
+    {/each}
+   {:else}
+    <p class="muted">Sin visitas próximas para este profesional.</p>
+   {/each}
+  {/if}
+ </section>
+{/if}
+
+<!-- ===== Detalle de visita ===== -->
  {#if sel}
  <div class="overlay" role="presentation" onclick={() => sel = null}>
   <div class="sheet" onclick={(e) => e.stopPropagation()}>
@@ -370,8 +441,15 @@
    <p><strong>Estado:</strong> <span class="estado estado-{sel.estado}">{sel.estado}</span></p>
    <div class="sheet-btns">
     <button class="mini" onclick={() => comoLlegar(sel)}> Cómo llegar</button>
-    {#if esEmpleado && sel.trabajador_id === perfil.id && sel.estado === 'programada'}
-     <button class="mini ok-btn" onclick={() => actualizar({ estado: 'finalizada' })}> Confirmar realizada</button>
+    {#if esEmpleado && sel.trabajador_id === perfil.id && ['programada', 'confirmada', 'en_camino', 'en_atencion', 'en_curso'].includes(sel.estado)}
+     <div class="cierre-box">
+      <h4>Cierre de visita — nota de evolución</h4>
+      <label>Actividades realizadas *<textarea rows="2" bind:value={cierreForm.actividades} placeholder="Qué se hizo en la sesión…"></textarea></label>
+      <label>Observaciones / evolución *<textarea rows="2" bind:value={cierreForm.evolucion} placeholder="Respuesta del paciente, cambios observados…"></textarea></label>
+      {#if cierreMsg}<p class="{cierreMsg.startsWith('Error') ? 'error' : 'ok'} small">{cierreMsg}</p>{/if}
+      <button class="mini ok-btn" disabled={cierreEnviando || !cierreForm.actividades.trim() || !cierreForm.evolucion.trim()} onclick={cerrarVisita}>
+       {cierreEnviando ? 'Guardando…' : 'Guardar cierre y completar visita'}</button>
+     </div>
     {/if}
     {#if esAdmin}
      <button class="mini ghost" onclick={() => { const f = prompt('Nueva fecha (AAAA-MM-DD):', sel.fecha); if (f) actualizar({ fecha: f }); }}>Reprogramar fecha</button>
@@ -493,6 +571,15 @@ button.ok-btn { background: #15803d; }
 .sheet-btns { display: flex; gap: .4rem; flex-wrap: wrap; margin: .7rem 0; }
 .sheet-btns .mini { color: #f2eee2; }
 .sheet-btns .mini.ghost { color: oklch(0.4 0.05 225); }
+.prof-view { display: flex; flex-direction: column; gap: .5rem; }
+.prof-sel { display: flex; align-items: center; gap: .6rem; font-size: .85rem; font-weight: 600; }
+.prof-sel select { padding: .4rem .6rem; border: 1px solid oklch(0.85 0.03 225); border-radius: 8px; font: inherit; }
+.prof-dia { margin: .6rem 0 .2rem; font-size: .82rem; text-transform: uppercase; letter-spacing: .04em; color: oklch(0.45 0.05 225); }
+.cierre-box { background: oklch(0.98 0.008 140); border: 1px solid oklch(0.9 0.03 140); border-radius: 10px; padding: .7rem .9rem; margin: .6rem 0; display: flex; flex-direction: column; gap: .45rem; }
+.cierre-box h4 { margin: 0; font-size: .85rem; }
+.cierre-box label { font-size: .78rem; font-weight: 600; display: flex; flex-direction: column; gap: .2rem; }
+.cierre-box textarea { font: inherit; font-weight: 400; padding: .4rem .55rem; border: 1px solid oklch(0.85 0.03 140); border-radius: 8px; resize: vertical; }
+.cierre-box .ok-btn { align-self: flex-start; }
 .nota-mini { background: oklch(0.98 0.008 140); border-radius: 8px; padding: .5rem .7rem; margin: .4rem 0; font-size: .82rem; }
 .nota-mini p { margin: .1rem 0; }
 @media (max-width: 800px) { .layout { padding: .6rem; } .semana { grid-template-columns: repeat(7, minmax(120px, 1fr)); } header { padding: .7rem 1rem; } }

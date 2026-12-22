@@ -755,6 +755,42 @@ export function registerEceRoutes(app, { supabase, supabaseAuth, requireUser, is
       update.version = (plan.version || 1) + 1;
       const { data, error } = await supabase.from('ece_planes').update(update).eq('id', plan.id).select().single();
       if (error) throw error;
+
+      // Sincronización Plan → Agenda: intervenciones suspendidas o eliminadas
+      // cancelan sus visitas futuras (el historial de las realizadas se conserva)
+      if (Array.isArray(update.intervenciones)) {
+        const candidatos = new Set();
+        const nuevas = new Map();
+        for (const inv of update.intervenciones) {
+          const ks = [inv?.key, inv?.catalogo_id].filter(Boolean).map(String);
+          for (const k of ks) nuevas.set(k, inv);
+          if (['suspendida', 'finalizada'].includes(inv?.estado)) for (const k of ks) candidatos.add(k);
+        }
+        for (const inv of plan.intervenciones || []) {
+          const ks = [inv?.key, inv?.catalogo_id].filter(Boolean).map(String);
+          if (ks.some((k) => nuevas.has(k))) continue; // sigue en el plan
+          if (!inv?.programacion && inv?.estado !== 'programada') continue;
+          for (const k of ks) candidatos.add(k); // fue retirada del plan
+        }
+        if (candidatos.size) {
+          const hoy = new Date().toISOString().slice(0, 10);
+          const { data: futuras } = await supabase.from('visitas')
+            .select('id')
+            .eq('plan_id', plan.id)
+            .in('intervencion_key', [...candidatos])
+            .in('estado', ['pendiente', 'programada', 'confirmada', 'reprogramada', 'en_camino', 'en_atencion'])
+            .gte('fecha', hoy);
+          const ids = (futuras || []).map((v) => v.id);
+          if (ids.length) {
+            await supabase.from('visitas').update({ estado: 'cancelada', updated_at: new Date().toISOString() }).in('id', ids);
+            await supabase.from('visita_eventos').insert(ids.map((id) => ({
+              visita_id: id, evento: 'cancelada',
+              detalle: { por: req.user.email, motivo: 'intervención suspendida o retirada del plan de atención' }
+            })));
+          }
+        }
+      }
+
       await auditar(req, 'plan', { expediente_id: plan.expediente_id, paciente_id: plan.paciente_id, detalle: { plan_id: plan.id, version: data.version } });
       res.json({ plan: data });
     } catch (e) { res.status(500).json({ error: 'Error' }); }

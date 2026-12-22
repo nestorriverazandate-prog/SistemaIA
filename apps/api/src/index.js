@@ -1334,7 +1334,16 @@ app.patch('/api/visitas/:id', requireUser, async (req, res) => {
     const estadosOk = gestion
       ? ['pendiente', 'programada', 'confirmada', 'en_camino', 'en_atencion', 'en_curso', 'finalizada', 'completada', 'reprogramada', 'cancelada', 'no_show']
       : ['programada', 'cancelada', 'finalizada', 'completada'];
-    if (estado && estadosOk.includes(estado) && (gestion || esPropia)) update.estado = estado;
+    if (estado && estadosOk.includes(estado) && (gestion || esPropia)) {
+      // Cierre clínico: no completar sin nota de evolución registrada
+      if (['finalizada', 'completada'].includes(estado) && !salida_manual) {
+        const { count } = await supabase.from('notas_atencion').select('id', { count: 'exact', head: true }).eq('visita_id', v.id);
+        if (!(count > 0)) {
+          return res.status(400).json({ error: 'Registra la nota de evolución antes de marcar la visita como completada' });
+        }
+      }
+      update.estado = estado;
+    }
     if (gestion) {
       if (hora_programada) update.hora_programada = hora_programada;
       if (fecha) update.fecha = fecha;
