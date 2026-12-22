@@ -98,6 +98,8 @@ export const api = {
   documentoVerificar: (folio) => request(`/api/documentos/verificar?f=${encodeURIComponent(folio)}`),
   crearDocumento: (body) => request('/api/documentos', { method: 'POST', body: JSON.stringify(body) }),
   actualizarDocumento: (id, body) => request(`/api/documentos/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  fotoDocumento: (id) => request(`/api/documentos/${id}/foto`),
+  directivosDocumentos: () => request('/api/documentos/directivos'),
   verificarDocumentoPublico: (folio) => fetch(`/api/verificar-documento?f=${encodeURIComponent(folio)}`).then((r) => r.json()),
   exportarVisitas: (params = '') => requestBlob(`/api/visitas/export${params}`),
   dashboard: () => request('/api/dashboard'),

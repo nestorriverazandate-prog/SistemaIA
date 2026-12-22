@@ -34,7 +34,9 @@
    paciente_id: '', trabajador_id: '', vigencia_anios: 1,
    // credencial directivo
    directivo_id: '', nombre: '', cargo: 'Director General', id_institucional: '', area: 'Dirección General',
-   correo: '', telefono: '', fecha_emision: '', fecha_vencimiento: '', editar_id: null
+   correo: '', telefono: '', fecha_emision: '', fecha_vencimiento: '', editar_id: null,
+   // foto de identificación (las 3 credenciales)
+   foto_data: null, foto_preview: ''
   };
   disenando = true; error = ''; msg = '';
  }
@@ -58,13 +60,35 @@
    ]);
    pacientes = p.pacientes || p || [];
    trabajadores = (t.trabajadores || []).filter((x) => ['staff', 'cuidador', 'coordinador'].includes(x.rol));
-   directivos = (t.trabajadores || []).filter((x) => x.rol === 'admin' || x.rol === 'coordinador');
+   const dirs = await api.directivosDocumentos().catch(() => ({ directivos: [] }));
+   directivos = dirs.directivos || [];
    departamentos = d.departamentos || [];
    cfg = c.configuracion;
   } catch {}
  }
 
- async function generar() {
+ // Convierte la foto a proporción de credencial (3:4) y la reduce para no inflar el JSON
+function procesarFoto(e) {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 300; canvas.height = 400; // proporción tipo foto de identificación
+    const ctx = canvas.getContext('2d');
+    // cover: recorta centrado
+    const s = Math.max(canvas.width / img.width, canvas.height / img.height);
+    const w = img.width * s, h = img.height * s;
+    ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    form.foto_data = canvas.toDataURL('image/jpeg', 0.85);
+    form.foto_preview = form.foto_data;
+    URL.revokeObjectURL(img.src);
+  };
+  img.src = URL.createObjectURL(file);
+}
+function quitarFoto() { form.foto_data = null; form.foto_preview = ''; }
+
+async function generar() {
   if (formSaving || !form) return;
   formSaving = true; error = ''; msg = '';
   try {
@@ -100,8 +124,10 @@
     body = { tipo: form.tipo, titular: t.nombre || t.email, referencia_tipo: 'perfil', referencia_id: t.id,
      datos: { trabajador_id: t.id, vigencia_anios: Number(form.vigencia_anios) || 1 } };
    }
+   if (form.tipo !== 'constancia_capacitacion' && form.foto_data) body.datos.foto_data = form.foto_data;
    if (form.editar_id) {
-    const r = await api.actualizarDocumento(form.editar_id, { datos: body.datos, titular: body.titular });
+    const { foto_data, ...datosSinFoto } = body.datos;
+    const r = await api.actualizarDocumento(form.editar_id, { datos: datosSinFoto, titular: body.titular, foto_data: foto_data || undefined });
     ultimoDoc = r.documento;
    } else {
     const r = await api.crearDocumento(body);
@@ -268,6 +294,14 @@
    </label>
    <label>Vigencia (años)<input type="number" min="1" max="10" bind:value={form.vigencia_anios} /></label>
    <p class="muted small">Se recuperarán automáticamente nombre, foto, número de expediente y contacto de emergencia del expediente.</p>
+   <div class="foto-upload">
+    {#if form.foto_preview}<img class="foto-previa" src={form.foto_preview} alt="Foto" />{:else}<div class="foto-previa vacia">Sin foto</div>{/if}
+    <div>
+     <label class="file-btn">Subir foto de identificación<input type="file" accept="image/*" onchange={procesarFoto} hidden /></label>
+     {#if form.foto_preview}<button type="button" class="mini ghost" onclick={quitarFoto}>Quitar</button>{/if}
+     <p class="muted small">Se recorta a proporción de credencial (3:4). Si no subes foto se usa la del expediente.</p>
+    </div>
+   </div>
   {:else if form.tipo === 'credencial_trabajador'}
    <label>Trabajador *
     <select bind:value={form.trabajador_id}>
@@ -277,6 +311,14 @@
    </label>
    <label>Vigencia (años)<input type="number" min="1" max="10" bind:value={form.vigencia_anios} /></label>
    <p class="muted small">Se recuperarán foto, profesión, puesto, departamento y número de empleado del expediente del trabajador.</p>
+   <div class="foto-upload">
+    {#if form.foto_preview}<img class="foto-previa" src={form.foto_preview} alt="Foto" />{:else}<div class="foto-previa vacia">Sin foto</div>{/if}
+    <div>
+     <label class="file-btn">Subir foto de identificación<input type="file" accept="image/*" onchange={procesarFoto} hidden /></label>
+     {#if form.foto_preview}<button type="button" class="mini ghost" onclick={quitarFoto}>Quitar</button>{/if}
+     <p class="muted small">Se recorta a proporción de credencial (3:4). Si no subes foto se usa la del perfil.</p>
+    </div>
+   </div>
   {:else}
    <label>Perfil institucional (opcional — autocompleta nombre y foto)
     <select bind:value={form.directivo_id} onchange={() => {
@@ -299,6 +341,14 @@
     <label>Fecha de vencimiento<input type="date" bind:value={form.fecha_vencimiento} /></label>
    </div>
    <p class="muted small">La fotografía se toma del perfil institucional vinculado (si existe). El diseño incluye franja ejecutiva con detalles dorados, firma del titular y QR de verificación.</p>
+   <div class="foto-upload">
+    {#if form.foto_preview}<img class="foto-previa" src={form.foto_preview} alt="Foto" />{:else}<div class="foto-previa vacia">Sin foto</div>{/if}
+    <div>
+     <label class="file-btn">Subir foto institucional<input type="file" accept="image/*" onchange={procesarFoto} hidden /></label>
+     {#if form.foto_preview}<button type="button" class="mini ghost" onclick={quitarFoto}>Quitar</button>{/if}
+     <p class="muted small">Se recorta a proporción de credencial (3:4). Si no subes foto se usa la del perfil vinculado.</p>
+    </div>
+   </div>
   {/if}
 
   {#if error}<p class="error">{error}</p>{/if}
@@ -357,6 +407,10 @@
  .grid2 label, .modal > label { display: flex; flex-direction: column; gap: .2rem; font-size: .82rem; font-weight: 600; margin-bottom: .6rem; }
  .grid2 label.span2 { grid-column: 1 / -1; }
  .modal input, .modal select { padding: .45rem .6rem; border: 1px solid oklch(0.85 0.03 220); border-radius: 8px; font: inherit; font-weight: 400; }
+ .foto-upload { display: flex; gap: .8rem; align-items: center; margin-top: .8rem; }
+ .foto-previa { width: 54px; height: 72px; object-fit: cover; border-radius: 6px; border: 2px solid oklch(0.85 0.03 220); background: oklch(0.95 0.01 220); flex-shrink: 0; }
+ .foto-previa.vacia { display: flex; align-items: center; justify-content: center; font-size: .68rem; color: #999; }
+ .file-btn { display: inline-block; padding: .45rem .9rem; background: oklch(0.42 0.068 218); color: #fff; border-radius: 8px; font-size: .82rem; font-weight: 600; cursor: pointer; }
  .acciones-finales { display: flex; gap: .5rem; margin-top: 1rem; }
  button { padding: .5rem .9rem; border: 0; border-radius: 8px; background: oklch(0.42 0.068 218); color: #f2eee2; font-weight: 600; cursor: pointer; font-family: inherit; }
  button.ghost, a.ghost { background: transparent; color: inherit; border: 1px solid oklch(0.55 0.05 222); text-decoration: none; display: inline-block; }

@@ -11,6 +11,7 @@
  let perfil = $state(null);
  let fotoPaciente = $state('');
  let fotoTrabajador = $state('');
+ let fotoDocumento = $state('');
  let cfg = $state(null);
  let extras = $state({}); // datos resueltos (paciente, trabajador, departamento)
 
@@ -74,6 +75,10 @@
    api.configuracion().then((r) => { cfg = r.configuracion; }).catch(() => {});
    const r = await api.documentoVerificar(folio);
    doc = r.documento;
+   // Foto subida manualmente al documento tiene prioridad sobre las de expediente/perfil
+   if (doc.datos?.foto_path) {
+    fotoDocumento = await api.fotoDocumento(doc.id).then((x) => x.url).catch(() => '');
+   }
    // El QR debe apuntar a la URL pública de producción, no a localhost
    const origin = location.origin;
    const esLocal = /localhost|127\.0\.0\.1/.test(origin);
@@ -159,14 +164,13 @@
    <!-- FRENTE -->
    <section class="cred cred-frente" class:cred-directivo={esDirectivo}>
     <div class="cr-band"></div>
-    {#if esDirectivo}<div class="cr-oro"></div>{/if}
     <div class="cr-top">
      <img src="/logo.png" alt="AGI" class="cr-logo" />
      <div class="cr-agency"><b>{nombreAgencia}</b><span>Ciudad Juárez, Chihuahua</span></div>
     </div>
     <div class="cr-cuerpo">
      <div class="cr-foto">
-      {#if (doc.tipo === 'credencial_trabajador' || doc.tipo === 'credencial_directivo') && fotoTrabajador}<img src={fotoTrabajador} alt="" />{:else if doc.tipo === 'credencial_paciente' && fotoPaciente}<img src={fotoPaciente} alt="" />{:else}<div class="cr-iniciales">{(doc.titular || '?').split(' ').map(w => w[0]).slice(0,2).join('')}</div>{/if}
+      {#if fotoDocumento}<img src={fotoDocumento} alt="" />{:else if (doc.tipo === 'credencial_trabajador' || doc.tipo === 'credencial_directivo') && fotoTrabajador}<img src={fotoTrabajador} alt="" />{:else if doc.tipo === 'credencial_paciente' && fotoPaciente}<img src={fotoPaciente} alt="" />{:else}<div class="cr-iniciales">{(doc.titular || '?').split(' ').map(w => w[0]).slice(0,2).join('')}</div>{/if}
      </div>
      <div class="cr-info">
       <b class="cr-nombre">{doc.titular}</b>
@@ -192,7 +196,6 @@
    <!-- REVERSO -->
    <section class="cred cred-reverso" class:cred-directivo={esDirectivo}>
     <div class="cr-band"></div>
-    {#if esDirectivo}<div class="cr-oro"></div>{/if}
     <div class="cr-back-info">
      {#if doc.tipo === 'credencial_paciente'}
       <h4>En caso de emergencia</h4>
@@ -263,7 +266,7 @@
  .cr-agency b { display: block; font-size: 6.5pt; color: #1b3a5c; }
  .cr-agency span { font-size: 5pt; color: #777; }
  .cr-cuerpo { display: flex; gap: 3mm; padding: 2.5mm 3mm 0 6mm; align-items: center; }
- .cr-foto { width: 20mm; height: 24mm; border-radius: 2mm; border: 0.3mm solid #2e7d74; background: #e8e4d8; overflow: hidden; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+ .cr-foto { width: 20mm; height: 24mm; border-radius: 2mm; border: 0.3mm solid #2e7d74; background: #e8e4d8; overflow: hidden; flex-shrink: 0; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 0 0 0.8mm #fff; }
  .cr-foto img { width: 100%; height: 100%; object-fit: cover; }
  .cr-iniciales { font-size: 14pt; font-weight: bold; color: #2e7d74; }
  .cr-info { display: flex; flex-direction: column; gap: .6mm; min-width: 0; }
@@ -271,18 +274,14 @@
  .cr-info span { font-size: 5.8pt; color: #444; }
  .cr-leyenda { font-size: 4.8pt !important; letter-spacing: .4px; color: #2e7d74 !important; font-weight: bold; margin-top: 1mm; }
  .cr-folio { position: absolute; bottom: 1.5mm; right: 3mm; font-family: monospace; font-size: 5.5pt; color: #999; }
- .cr-back-info { padding: 4mm 4mm 0 6mm; height: 100%; display: flex; flex-direction: column; }
- .cr-back-info h4 { margin: 0 0 2mm; font-size: 7.5pt; color: #1b3a5c; }
- .cr-back-info p { margin: 1mm 0; font-size: 6pt; color: #444; }
- .cr-aviso { font-size: 5pt !important; color: #8a6d3b !important; font-style: italic; margin-top: auto !important; }
- .cr-qr-back { display: flex; align-items: center; gap: 2.5mm; margin-top: auto; padding-bottom: 2mm; }
- .cr-qr-back img { width: 18mm; height: 18mm; }
- .cr-qr-back span { font-size: 5pt; color: #666; }
+ .cr-back-info { padding: 4mm 4mm 0 6mm; height: 100%; display: flex; flex-direction: column; position: relative; }
+ .cr-qr-back { position: absolute; left: 6mm; right: 3mm; bottom: 4mm; display: flex; flex-direction: column; align-items: center; gap: 1mm; }
+ .cr-qr-back img { width: 20mm; height: 20mm; }
+ .cr-qr-back span { font-size: 5pt; color: #666; text-align: center; }
 
  /* ===== Credencial directivo — línea ejecutiva ===== */
  .cred-directivo { border-color: #8a6d1f; }
  .cred-directivo .cr-band { background: linear-gradient(180deg, #1b3a5c 0%, #2e7d74 60%, #c9a227 100%); }
- .cr-oro { position: absolute; left: 0; right: 0; top: 9.5mm; height: 0.5mm; background: linear-gradient(90deg, transparent, #c9a227 20%, #c9a227 80%, transparent); }
  .cr-cargo { font-size: 9.5pt !important; font-weight: 800 !important; letter-spacing: 1.2px; color: #8a6d1f !important; text-transform: uppercase; }
  .cr-leyenda-oro { color: #8a6d1f !important; }
  .cr-firma-back { margin-top: auto; padding-bottom: 1.5mm; width: 45mm; }

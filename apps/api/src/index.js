@@ -6962,6 +6962,52 @@ async function folioDocumento(tipo) {
   throw new Error('No se pudo generar folio');
 }
 
+// Bucket privado para fotos de credenciales/constancias
+let bucketDocsOk = null;
+async function asegurarBucketDocumentos() {
+  if (bucketDocsOk !== null) return bucketDocsOk;
+  const { error } = await supabase.storage.createBucket('documentos', { public: false });
+  bucketDocsOk = !error || /already exists|duplicate/i.test(error.message || '');
+  return bucketDocsOk;
+}
+
+// Sube una foto (dataURL) y devuelve la ruta en el bucket 'documentos'
+async function subirFotoDocumento(docId, dataUrl) {
+  const parsed = dataUrlABuffer(dataUrl);
+  if (!parsed || parsed.buffer.length > 8 * 1024 * 1024) return null;
+  if (!(await asegurarBucketDocumentos())) return null;
+  const ext = parsed.mime.includes('png') ? 'png' : 'jpg';
+  const path = `${docId}/foto.${ext}`;
+  await supabase.storage.from('documentos').remove([`${docId}/foto.jpg`, `${docId}/foto.png`]).catch(() => {});
+  const up = await supabase.storage.from('documentos').upload(path, parsed.buffer, { contentType: parsed.mime, upsert: true });
+  return up.error ? null : path;
+}
+
+// Perfiles directivos (admin) para autocompletar la credencial ejecutiva
+app.get('/api/documentos/directivos', requireUser, async (req, res) => {
+  try {
+    if (!['admin', 'staff', 'coordinador'].includes(req.user?.perfil?.rol)) return res.status(403).json({ error: 'Sin permiso' });
+    const { data, error } = await supabase.from('perfiles')
+      .select('id, nombre, email, puesto, id_laboral, departamento_id, profesion')
+      .eq('rol', 'admin').eq('estado', 'aprobado').order('nombre');
+    if (error) throw error;
+    res.json({ directivos: data || [] });
+  } catch (e) { console.error('GET directivos:', e); res.status(500).json({ error: 'Error' }); }
+});
+
+// URL firmada de la foto de un documento (privada)
+app.get('/api/documentos/:id/foto', requireUser, async (req, res) => {
+  try {
+    if (!['admin', 'staff', 'coordinador'].includes(req.user?.perfil?.rol)) return res.status(403).json({ error: 'Sin permiso' });
+    const { data: doc } = await supabase.from('documentos_institucionales').select('datos').eq('id', req.params.id).maybeSingle();
+    const path = doc?.datos?.foto_path;
+    if (!path) return res.status(404).json({ error: 'Sin fotografía' });
+    const { data, error } = await supabase.storage.from('documentos').createSignedUrl(path, 3600);
+    if (error) throw error;
+    res.json({ url: data.signedUrl });
+  } catch (e) { console.error('GET doc foto:', e); res.status(500).json({ error: 'No se pudo generar el enlace' }); }
+});
+
 app.get('/api/documentos', requireUser, async (req, res) => {
   try {
     const rol = req.user?.perfil?.rol;
@@ -7003,12 +7049,24 @@ app.post('/api/documentos', requireUser, async (req, res) => {
       if (dup?.length) return res.status(409).json({ error: 'Ya existe un documento vigente', documento: dup[0] });
     }
     const folio = await folioDocumento(tipo);
+    const fotoData = typeof datos.foto_data === 'string' ? datos.foto_data : null;
+    const datosLimpios = { ...datos };
+    delete datosLimpios.foto_data;
     const { data, error } = await supabase.from('documentos_institucionales').insert({
-      folio, tipo, datos, titular: titular ? String(titular).slice(0, 200) : null,
+      folio, tipo, datos: datosLimpios, titular: titular ? String(titular).slice(0, 200) : null,
       referencia_tipo: referencia_tipo || null, referencia_id: referencia_id || null,
       generado_por: req.user.id, generado_por_nombre: req.user?.perfil?.nombre || req.user.email
     }).select().single();
     if (error) throw error;
+    // Foto opcional → bucket privado 'documentos'
+    if (fotoData) {
+      const path = await subirFotoDocumento(data.id, fotoData);
+      if (path) {
+        const nuevosDatos = { ...datosLimpios, foto_path: path };
+        const { data: upd } = await supabase.from('documentos_institucionales').update({ datos: nuevosDatos }).eq('id', data.id).select().single();
+        return res.status(201).json({ documento: upd || { ...data, datos: nuevosDatos } });
+      }
+    }
     res.status(201).json({ documento: data });
   } catch (e) { console.error('POST documentos:', e); res.status(500).json({ error: 'Error al generar documento' }); }
 });
@@ -7032,10 +7090,19 @@ app.patch('/api/documentos/:id', requireUser, async (req, res) => {
       return res.status(201).json({ documento: nuevo });
     }
     // Edición de datos del documento (mismo folio, conserva historial de emisiones)
-    if (req.body.datos !== undefined || req.body.titular !== undefined) {
+    if (req.body.datos !== undefined || req.body.titular !== undefined || req.body.foto_data) {
       if (!esAdminDoc) return res.status(403).json({ error: 'Solo el directivo puede editar documentos' });
       const update = {};
-      if (req.body.datos && typeof req.body.datos === 'object') update.datos = req.body.datos;
+      let datosActuales = doc.datos || {};
+      if (req.body.datos && typeof req.body.datos === 'object') {
+        datosActuales = { ...datosActuales, ...req.body.datos };
+        delete datosActuales.foto_data;
+      }
+      if (req.body.foto_data) {
+        const path = await subirFotoDocumento(doc.id, req.body.foto_data);
+        if (path) datosActuales = { ...datosActuales, foto_path: path };
+      }
+      update.datos = datosActuales;
       if (req.body.titular !== undefined) update.titular = req.body.titular ? String(req.body.titular).slice(0, 200) : null;
       const { data, error } = await supabase.from('documentos_institucionales').update(update).eq('id', doc.id).select().single();
       if (error) throw error;
