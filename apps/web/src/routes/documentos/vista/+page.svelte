@@ -505,9 +505,9 @@
  .cr-back-info h4 { margin: 0 0 2mm; font-size: 7.5pt; color: #1b3a5c; }
  .cr-back-info p { margin: 1mm 0; font-size: 6pt; color: #444; }
  .cr-aviso { font-size: 5pt !important; color: #8a6d3b !important; font-style: italic; margin-top: auto !important; }
- .cr-qr-back { position: absolute; left: 6mm; right: 3mm; bottom: 4mm; display: flex; flex-direction: column; align-items: center; gap: 1mm; }
- .cr-qr-back img { width: 20mm; height: 20mm; }
- .cr-qr-back span { font-size: 5pt; color: #666; text-align: center; }
+ .cr-qr-back { position: absolute; right: 3mm; bottom: 4mm; display: flex; flex-direction: column; align-items: flex-end; gap: 1mm; }
+ .cr-qr-back img { width: 15mm; height: 15mm; }
+ .cr-qr-back span { font-size: 4.5pt; color: #666; text-align: right; }
  .cred-directivo { border-color: #8a6d1f; }
  .cred-directivo .cr-band { background: linear-gradient(180deg, #1b3a5c 0%, #2e7d74 60%, #c9a227 100%); }
  .cr-cargo { font-size: 9.5pt !important; font-weight: 800 !important; letter-spacing: 1.2px; color: #8a6d1f !important; text-transform: uppercase; }
