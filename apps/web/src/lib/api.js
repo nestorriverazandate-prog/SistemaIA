@@ -100,6 +100,7 @@ export const api = {
   actualizarDocumento: (id, body) => request(`/api/documentos/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   fotoDocumento: (id) => request(`/api/documentos/${id}/foto`),
   directivosDocumentos: () => request('/api/documentos/directivos'),
+  eliminarDocumento: (id) => request(`/api/documentos/${id}`, { method: 'DELETE' }),
   verificarDocumentoPublico: (folio) => fetch(`/api/verificar-documento?f=${encodeURIComponent(folio)}`).then((r) => r.json()),
   exportarVisitas: (params = '') => requestBlob(`/api/visitas/export${params}`),
   dashboard: () => request('/api/dashboard'),

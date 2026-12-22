@@ -158,6 +158,11 @@ async function generar() {
    fecha_vencimiento: x.fecha_vencimiento || '', vigencia_anios: x.vigencia_anios || 1
   });
  }
+ async function eliminarDoc(d) {
+  if (!confirm(`¿Eliminar definitivamente ${d.folio} (${d.titular || 'sin titular'})? Esta acción no se puede deshacer.`)) return;
+  try { await api.eliminarDocumento(d.id); msg = `Documento ${d.folio} eliminado`; await cargar(); }
+  catch (e) { error = e.message; }
+ }
  function verDoc(d) { window.open(`/documentos/vista?f=${d.folio}`, '_blank'); }
  async function renovarDoc(d) {
   if (!confirm(`¿Generar un documento nuevo (renovación) para ${d.titular || d.folio}?`)) return;
@@ -258,6 +263,7 @@ async function generar() {
        {#if puedeDoc && d.estado === 'vigente'}<button class="mini ghost" onclick={() => renovarDoc(d)}>Renovar</button>{/if}
        {#if esAdmin && d.estado === 'vigente'}<button class="mini warn" onclick={() => cambiarEstado(d, 'suspendida')}>Suspender</button><button class="mini warn" onclick={() => cambiarEstado(d, 'cancelado')}>Cancelar</button>{/if}
        {#if esAdmin && (d.estado === 'suspendida' || d.estado === 'vencida' || d.estado === 'cancelado')}<button class="mini ok" onclick={() => cambiarEstado(d, 'vigente')}>Reactivar</button>{/if}
+       {#if esAdmin}<button class="mini btn-danger" onclick={() => eliminarDoc(d)}>Eliminar</button>{/if}
       </td>
      </tr>
     {/each}
@@ -416,6 +422,7 @@ async function generar() {
  button.ghost, a.ghost { background: transparent; color: inherit; border: 1px solid oklch(0.55 0.05 222); text-decoration: none; display: inline-block; }
  button.mini { padding: .3rem .7rem; font-size: .78rem; }
  button.warn { background: #b91c1c; }
+ button.btn-danger { background: #7f1d1d; }
  button.ok { background: #15803d; }
  .doc-btns .mini.ok, .btn-principal, .acciones-finales button:not(.ghost) { color: #fff; }
  a.link { color: inherit; }

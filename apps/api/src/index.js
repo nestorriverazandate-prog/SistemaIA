@@ -7121,6 +7121,20 @@ app.patch('/api/documentos/:id', requireUser, async (req, res) => {
   } catch (e) { console.error('PATCH documentos:', e); res.status(500).json({ error: 'Error' }); }
 });
 
+// Eliminar documento (solo admin) — borra registro y foto asociada
+app.delete('/api/documentos/:id', requireUser, async (req, res) => {
+  try {
+    if (!isAdmin(req)) return res.status(403).json({ error: 'Solo el directivo puede eliminar documentos' });
+    const { data: doc } = await supabase.from('documentos_institucionales').select('*').eq('id', req.params.id).maybeSingle();
+    if (!doc) return res.status(404).json({ error: 'Documento no encontrado' });
+    const fotoPath = doc.datos?.foto_path;
+    if (fotoPath) await supabase.storage.from('documentos').remove([fotoPath]).catch(() => {});
+    const { error } = await supabase.from('documentos_institucionales').delete().eq('id', doc.id);
+    if (error) throw error;
+    res.json({ ok: true });
+  } catch (e) { console.error('DELETE documentos:', e); res.status(500).json({ error: 'Error al eliminar' }); }
+});
+
 // Verificación pública del documento (sin datos clínicos ni personales sensibles)
 app.get('/api/verificar-documento', async (req, res) => {
   try {
