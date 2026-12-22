@@ -146,10 +146,10 @@
   credencial_directivo: docs.filter((d) => d.tipo === 'credencial_directivo').length
  });
  const TARJETAS = [
-  { tipo: 'constancia_capacitacion', titulo: 'Constancias de capacitación', desc: 'Cursos, talleres y diplomados — formato carta horizontal con QR de verificación.', icono: '📜' },
-  { tipo: 'credencial_paciente', titulo: 'Credenciales de pacientes', desc: 'Credencial CR80 con foto, expediente y contacto de emergencia — frente y reverso.', icono: '🪪' },
-  { tipo: 'credencial_trabajador', titulo: 'Credenciales de trabajadores', desc: 'Credencial profesional CR80 con foto, puesto, departamento y vigencia.', icono: '💼' },
-  { tipo: 'credencial_directivo', titulo: 'Credencial del directivo', desc: 'Credencial ejecutiva CR80 con diseño institucional, cargo, QR y firma — nivel directivo.', icono: '🎖️' }
+  { tipo: 'constancia_capacitacion', titulo: 'Constancias de capacitación', desc: 'Cursos, talleres y diplomados — formato carta horizontal con QR de verificación.' },
+  { tipo: 'credencial_paciente', titulo: 'Credenciales de pacientes', desc: 'Credencial CR80 con foto, expediente y contacto de emergencia — frente y reverso.' },
+  { tipo: 'credencial_trabajador', titulo: 'Credenciales de trabajadores', desc: 'Credencial profesional CR80 con foto, puesto, departamento y vigencia.' },
+  { tipo: 'credencial_directivo', titulo: 'Credencial del directivo', desc: 'Credencial ejecutiva CR80 con diseño institucional, cargo, QR y firma — nivel directivo.' }
  ];
  const TIPO_LABEL = { constancia_capacitacion: 'Constancia', credencial_paciente: 'Cred. paciente', credencial_trabajador: 'Cred. trabajador', credencial_directivo: 'Cred. directivo' };
 
@@ -184,7 +184,6 @@
  <section class="cards">
   {#each TARJETAS as t (t.tipo)}
    <article class="doc-card">
-    <div class="doc-ico">{t.icono}</div>
     <h3>{t.titulo}</h3>
     <p class="muted small">{t.desc}</p>
     <p class="count"><b>{conteos[t.tipo] ?? 0}</b> documento(s) generados</p>
@@ -197,7 +196,7 @@
  </section>
 
  {#if puedeDoc}
- <button class="btn-principal" onclick={() => abrirDiseno('constancia_capacitacion')}>＋ Diseñar nuevo documento</button>
+ <button class="btn-principal" onclick={() => abrirDiseno('constancia_capacitacion')}> Diseñar nuevo documento</button>
  {/if}
 
  <!-- Historial -->
@@ -245,7 +244,7 @@
 {#if disenando && form}
  <div class="overlay" onclick={() => (disenando = false)}></div>
  <div class="modal">
-  <div class="m-head"><b>{form.tipo === 'constancia_capacitacion' ? 'Constancia de capacitación' : form.tipo === 'credencial_paciente' ? 'Credencial de paciente' : form.tipo === 'credencial_trabajador' ? 'Credencial de trabajador' : form.editar_id ? 'Editar credencial de directivo' : 'Credencial del directivo'}</b><button class="x" onclick={() => (disenando = false)}>✕</button></div>
+  <div class="m-head"><b>{form.tipo === 'constancia_capacitacion' ? 'Constancia de capacitación' : form.tipo === 'credencial_paciente' ? 'Credencial de paciente' : form.tipo === 'credencial_trabajador' ? 'Credencial de trabajador' : form.editar_id ? 'Editar credencial de directivo' : 'Credencial del directivo'}</b><button class="x" onclick={() => (disenando = false)}>×</button></div>
 
   {#if form.tipo === 'constancia_capacitacion'}
    <div class="grid2">
@@ -313,7 +312,7 @@
 {#if ultimoDoc}
  <div class="overlay" onclick={() => (ultimoDoc = null)}></div>
  <div class="modal">
-  <div class="m-head"><b>Documento generado</b><button class="x" onclick={() => (ultimoDoc = null)}>✕</button></div>
+  <div class="m-head"><b>Documento generado</b><button class="x" onclick={() => (ultimoDoc = null)}>×</button></div>
   <p><strong>{ultimoDoc.folio}</strong></p>
   <div class="acciones-finales">
    <button onclick={() => verDoc(ultimoDoc)}>Ver / Imprimir</button>
@@ -333,7 +332,6 @@
  .layout { padding: 1.2rem 2rem; max-width: 1100px; margin: 0 auto; }
  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
  .doc-card { background: #fff; border: 1px solid oklch(0.9 0.02 220); border-radius: 14px; padding: 1.1rem 1.2rem; }
- .doc-ico { font-size: 1.8rem; }
  .doc-card h3 { margin: .4rem 0 .2rem; font-size: 1rem; }
  .count { font-size: .85rem; color: oklch(0.4 0.05 225); }
  .count b { font-size: 1.1rem; }

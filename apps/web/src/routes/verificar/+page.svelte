@@ -48,7 +48,7 @@
 
   {#if resultado}
    <div class="resultado" class:valido={resultado.valido} class:invalido={!resultado.valido}>
-    <div class="sello">{resultado.valido ? '✓ DOCUMENTO VÁLIDO' : '✕ DOCUMENTO NO VÁLIDO'}</div>
+    <div class="sello">{resultado.valido ? 'DOCUMENTO VÁLIDO' : 'DOCUMENTO NO VÁLIDO'}</div>
     <table><tbody>
      <tr><td>Tipo</td><td><b>{TIPO_LABEL[resultado.tipo] || resultado.tipo}</b></td></tr>
      <tr><td>Folio</td><td class="mono">{resultado.folio}</td></tr>

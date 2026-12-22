@@ -114,7 +114,7 @@
  <div class="center error-card"><h2>Documento no disponible</h2><p>{error}</p><a href="/documentos">← Volver a documentos</a></div>
 {:else if doc}
  <div class="no-print">
-  <button onclick={() => window.print()}>🖨 Imprimir / Guardar PDF</button>
+  <button onclick={() => window.print()}>Imprimir / Guardar PDF</button>
   <a href="/documentos">← Volver</a>
  </div>
 
