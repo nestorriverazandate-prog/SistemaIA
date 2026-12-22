@@ -365,6 +365,7 @@
  button.mini { padding: .3rem .7rem; font-size: .78rem; }
  button.warn { background: #b91c1c; }
  button.ok { background: #15803d; }
+ .doc-btns .mini.ok, .btn-principal, .acciones-finales button:not(.ghost) { color: #fff; }
  a.link { color: inherit; }
  .error { color: oklch(0.55 0.2 27); }
  .ok { color: #15803d; }
