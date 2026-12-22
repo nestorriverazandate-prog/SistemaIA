@@ -1,5 +1,6 @@
 <script>
  import { onMount } from 'svelte';
+ import { env } from '$env/dynamic/public';
  import { api, getToken, setToken } from '$lib/api.js';
  import QRCode from 'qrcode';
 
@@ -56,7 +57,11 @@
    api.configuracion().then((r) => { cfg = r.configuracion; }).catch(() => {});
    const r = await api.documentoVerificar(folio);
    doc = r.documento;
-   const url = `${location.origin}/verificar?f=${doc.folio}`;
+   // El QR debe apuntar a la URL pública de producción, no a localhost
+   const origin = location.origin;
+   const esLocal = /localhost|127\.0\.0\.1/.test(origin);
+   const base = env.PUBLIC_WEB_URL || (esLocal ? 'https://sistemaia-elw4-lake.vercel.app' : origin);
+   const url = `${base}/verificar?f=${doc.folio}`;
    qrUrl = await QRCode.toDataURL(url, { width: 400, margin: 1 });
    await resolverExtras();
   } catch (e) { error = e.message || 'Documento no encontrado'; }
