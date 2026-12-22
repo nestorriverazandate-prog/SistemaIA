@@ -101,6 +101,7 @@ export const api = {
   fotoDocumento: (id) => request(`/api/documentos/${id}/foto`),
   directivosDocumentos: () => request('/api/documentos/directivos'),
   eliminarDocumento: (id) => request(`/api/documentos/${id}`, { method: 'DELETE' }),
+  historialDocumento: (id) => request(`/api/documentos/${id}/historial`),
   verificarDocumentoPublico: (folio) => fetch(`/api/verificar-documento?f=${encodeURIComponent(folio)}`).then((r) => r.json()),
   exportarVisitas: (params = '') => requestBlob(`/api/visitas/export${params}`),
   dashboard: () => request('/api/dashboard'),

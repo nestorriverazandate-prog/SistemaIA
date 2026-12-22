@@ -6949,6 +6949,17 @@ const TIPOS_DOC = {
   credencial_directivo: { prefijo: 'CND', campos: ['nombre', 'cargo', 'id_institucional', 'area', 'correo', 'telefono', 'fecha_emision', 'fecha_vencimiento', 'trabajador_id'] }
 };
 
+// Bitácora de actividad documental (no bloquea si la tabla aún no existe)
+async function logDocHistorial(docId, accion, detalle, user) {
+  try {
+    await supabase.from('documentos_historial').insert({
+      documento_id: docId, accion: String(accion).slice(0, 60),
+      detalle: detalle ? String(detalle).slice(0, 500) : null,
+      usuario_id: user?.id || null, usuario_nombre: user?.perfil?.nombre || user?.email || null
+    });
+  } catch { /* tabla opcional */ }
+}
+
 async function folioDocumento(tipo) {
   const anio = new Date().getFullYear();
   const { count } = await supabase.from('documentos_institucionales')
@@ -7058,12 +7069,14 @@ app.post('/api/documentos', requireUser, async (req, res) => {
       generado_por: req.user.id, generado_por_nombre: req.user?.perfil?.nombre || req.user.email
     }).select().single();
     if (error) throw error;
+    await logDocHistorial(data.id, 'generado', `Documento ${folio} generado (${tipo})`, req.user);
     // Foto opcional → bucket privado 'documentos'
     if (fotoData) {
       const path = await subirFotoDocumento(data.id, fotoData);
       if (path) {
         const nuevosDatos = { ...datosLimpios, foto_path: path };
         const { data: upd } = await supabase.from('documentos_institucionales').update({ datos: nuevosDatos }).eq('id', data.id).select().single();
+        if (path) await logDocHistorial(data.id, 'foto', 'Fotografía de identificación actualizada', req.user);
         return res.status(201).json({ documento: upd || { ...data, datos: nuevosDatos } });
       }
     }
@@ -7087,6 +7100,7 @@ app.patch('/api/documentos/:id', requireUser, async (req, res) => {
         generado_por_nombre: req.user?.perfil?.nombre || req.user.email
       }).select().single();
       if (error) throw error;
+      await logDocHistorial(nuevo.id, 'renovado', `Renovación de ${doc.folio} → ${folio}`, req.user);
       return res.status(201).json({ documento: nuevo });
     }
     // Edición de datos del documento (mismo folio, conserva historial de emisiones)
@@ -7106,6 +7120,11 @@ app.patch('/api/documentos/:id', requireUser, async (req, res) => {
       if (req.body.titular !== undefined) update.titular = req.body.titular ? String(req.body.titular).slice(0, 200) : null;
       const { data, error } = await supabase.from('documentos_institucionales').update(update).eq('id', doc.id).select().single();
       if (error) throw error;
+      const cambios = [];
+      if (update.datos) cambios.push('datos editados');
+      if (update.titular !== undefined) cambios.push('titular editado');
+      if (req.body.foto_data && datosActuales.foto_path !== doc.datos?.foto_path) cambios.push('fotografía actualizada');
+      if (cambios.length) await logDocHistorial(doc.id, 'editado', cambios.join(', '), req.user);
       return res.json({ documento: data });
     }
     // Cancelar / suspender / reactivar / vencer: solo admin
@@ -7117,6 +7136,7 @@ app.patch('/api/documentos/:id', requireUser, async (req, res) => {
     if (!Object.keys(update).length) return res.status(400).json({ error: 'Nada que actualizar' });
     const { data, error } = await supabase.from('documentos_institucionales').update(update).eq('id', doc.id).select().single();
     if (error) throw error;
+    if (update.estado) await logDocHistorial(doc.id, 'estado', `Estado: ${doc.estado} → ${update.estado}${req.body.motivo_cancelacion ? ' — ' + req.body.motivo_cancelacion : ''}`, req.user);
     res.json({ documento: data });
   } catch (e) { console.error('PATCH documentos:', e); res.status(500).json({ error: 'Error' }); }
 });
@@ -7131,8 +7151,24 @@ app.delete('/api/documentos/:id', requireUser, async (req, res) => {
     if (fotoPath) await supabase.storage.from('documentos').remove([fotoPath]).catch(() => {});
     const { error } = await supabase.from('documentos_institucionales').delete().eq('id', doc.id);
     if (error) throw error;
+    await logDocHistorial(doc.id, 'eliminado', `Documento ${doc.folio} eliminado definitivamente`, req.user).catch(() => {});
     res.json({ ok: true });
   } catch (e) { console.error('DELETE documentos:', e); res.status(500).json({ error: 'Error al eliminar' }); }
+});
+
+// Historial de actividad de un documento
+app.get('/api/documentos/:id/historial', requireUser, async (req, res) => {
+  try {
+    if (!['admin', 'staff', 'coordinador'].includes(req.user?.perfil?.rol)) return res.status(403).json({ error: 'Sin permiso' });
+    const { data, error } = await supabase.from('documentos_historial')
+      .select('*').eq('documento_id', req.params.id).order('created_at', { ascending: false }).limit(100);
+    if (error) {
+      // Si la tabla de historial aún no se ha creado, devolver lista vacía
+      if (/documentos_historial|schema cache|does not exist/i.test(error.message || '')) return res.json({ historial: [] });
+      throw error;
+    }
+    res.json({ historial: data || [] });
+  } catch (e) { console.error('GET historial:', e); res.status(500).json({ error: 'Error' }); }
 });
 
 // Verificación pública del documento (sin datos clínicos ni personales sensibles)
