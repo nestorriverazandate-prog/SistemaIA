@@ -84,7 +84,7 @@
  }
 
  async function editarSerie(v) {
-  const fecha = prompt('Nueva fecha para TODAS las visitas futuras de la serie (AAAA-MM-DD):', v.fecha);
+  const fecha = prompt('Nueva fecha de la PRIMERA visita de la serie (las demás conservan su separación) AAAA-MM-DD:', v.fecha);
   if (fecha === null) return;
   const hora = prompt('Nueva hora (HH:MM, vacío = sin cambio):', v.hora_programada || '');
   if (hora === null) return;

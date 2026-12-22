@@ -1525,18 +1525,40 @@ app.patch('/api/visitas/serie/:serieId', requireUser, async (req, res) => {
     if (e1) throw e1;
     if (!(serie || []).length) return res.status(404).json({ error: 'Serie no encontrada o sin visitas pendientes' });
     const update = {};
-    if (fecha) update.fecha = fecha;
     if (hora_programada) update.hora_programada = hora_programada;
     if (duracion_estimada_min) update.duracion_estimada_min = Number(duracion_estimada_min);
     if (estado === 'cancelada') update.estado = 'cancelada';
-    if (!Object.keys(update).length) return res.status(400).json({ error: 'Nada que actualizar' });
-    const { data: upd, error } = await supabase.from('visitas').update(update).in('id', serie.map((v) => v.id)).select('id');
-    if (error) throw error;
-    for (const v of serie) {
-      if (update.estado === 'cancelada') await logEvento(v.id, 'cancelada', { por: req.user.email, motivo: 'serie del plan de atención' });
-      else await logEvento(v.id, 'reprogramada', { por: req.user.email, serie: true, update });
+    if (!fecha && !Object.keys(update).length) return res.status(400).json({ error: 'Nada que actualizar' });
+
+    // Con fecha: desplazamiento uniforme — `fecha` es la nueva fecha de la
+    // visita más próxima; las demás conservan su separación original
+    let porVisita = null;
+    if (fecha) {
+      const base = serie.map((v) => v.fecha).sort()[0];
+      const delta = Math.round((new Date(`${fecha}T12:00:00`) - new Date(`${base}T12:00:00`)) / 86400000);
+      if (isNaN(delta)) return res.status(400).json({ error: 'Fecha inválida' });
+      porVisita = serie.map((v) => ({
+        id: v.id,
+        update: { ...update, fecha: new Date(new Date(`${v.fecha}T12:00:00`).getTime() + delta * 86400000).toISOString().slice(0, 10) }
+      }));
     }
-    res.json({ actualizadas: upd?.length || serie.length, serie_id: req.params.serieId });
+    const upd = [];
+    if (porVisita) {
+      for (const p of porVisita) {
+        const { error } = await supabase.from('visitas').update(p.update).eq('id', p.id);
+        if (!error) upd.push(p);
+      }
+    } else {
+      const { data, error } = await supabase.from('visitas').update(update).in('id', serie.map((v) => v.id)).select('id');
+      if (error) throw error;
+      for (const v of serie) upd.push({ id: v.id, update });
+    }
+    for (const p of upd) {
+      const v = serie.find((x) => x.id === p.id);
+      if (update.estado === 'cancelada') await logEvento(p.id, 'cancelada', { por: req.user.email, motivo: 'serie del plan de atención' });
+      else await logEvento(p.id, 'reprogramada', { por: req.user.email, serie: true, update: p.update, fecha_previa: v?.fecha });
+    }
+    res.json({ actualizadas: upd.length, serie_id: req.params.serieId });
   } catch (e) {
     console.error('PATCH visitas/serie:', e);
     res.status(500).json({ error: 'Error al actualizar la serie' });
