@@ -6945,7 +6945,8 @@ app.patch('/api/configuracion', requireUser, async (req, res) => {
 const TIPOS_DOC = {
   constancia_capacitacion: { prefijo: 'CON', campos: ['participante', 'curso', 'horas', 'fecha', 'instructor', 'modalidad', 'tipo_doc'] },
   credencial_paciente: { prefijo: 'CNP', campos: ['paciente_id', 'folio_paciente'] },
-  credencial_trabajador: { prefijo: 'CNT', campos: ['trabajador_id'] }
+  credencial_trabajador: { prefijo: 'CNT', campos: ['trabajador_id'] },
+  credencial_directivo: { prefijo: 'CND', campos: ['nombre', 'cargo', 'id_institucional', 'area', 'correo', 'telefono', 'fecha_emision', 'fecha_vencimiento', 'trabajador_id'] }
 };
 
 async function folioDocumento(tipo) {
@@ -6994,6 +6995,7 @@ app.post('/api/documentos', requireUser, async (req, res) => {
     if (tipo === 'constancia_capacitacion' && (!datos.participante || !datos.curso)) return res.status(400).json({ error: 'participante y curso son requeridos' });
     if (tipo === 'credencial_paciente' && !datos.paciente_id) return res.status(400).json({ error: 'paciente_id requerido' });
     if (tipo === 'credencial_trabajador' && !datos.trabajador_id) return res.status(400).json({ error: 'trabajador_id requerido' });
+    if (tipo === 'credencial_directivo' && !datos.nombre) return res.status(400).json({ error: 'nombre es requerido' });
     // Evitar duplicar credencial vigente del mismo titular/tipo
     if (referencia_id) {
       const { data: dup } = await supabase.from('documentos_institucionales')
@@ -7029,10 +7031,21 @@ app.patch('/api/documentos/:id', requireUser, async (req, res) => {
       if (error) throw error;
       return res.status(201).json({ documento: nuevo });
     }
-    // Cancelar / reactivar: solo admin
-    if (!esAdminDoc) return res.status(403).json({ error: 'Solo el directivo puede cancelar documentos' });
+    // Edición de datos del documento (mismo folio, conserva historial de emisiones)
+    if (req.body.datos !== undefined || req.body.titular !== undefined) {
+      if (!esAdminDoc) return res.status(403).json({ error: 'Solo el directivo puede editar documentos' });
+      const update = {};
+      if (req.body.datos && typeof req.body.datos === 'object') update.datos = req.body.datos;
+      if (req.body.titular !== undefined) update.titular = req.body.titular ? String(req.body.titular).slice(0, 200) : null;
+      const { data, error } = await supabase.from('documentos_institucionales').update(update).eq('id', doc.id).select().single();
+      if (error) throw error;
+      return res.json({ documento: data });
+    }
+    // Cancelar / suspender / reactivar / vencer: solo admin
+    if (!esAdminDoc) return res.status(403).json({ error: 'Solo el directivo puede modificar el estado' });
+    const ESTADOS_DOC = ['vigente', 'vencida', 'suspendida', 'cancelado'];
     const update = {};
-    if (['vigente', 'cancelado'].includes(req.body.estado)) update.estado = req.body.estado;
+    if (ESTADOS_DOC.includes(req.body.estado)) update.estado = req.body.estado;
     if (req.body.motivo_cancelacion !== undefined) update.motivo_cancelacion = req.body.motivo_cancelacion ? String(req.body.motivo_cancelacion).slice(0, 500) : null;
     if (!Object.keys(update).length) return res.status(400).json({ error: 'Nada que actualizar' });
     const { data, error } = await supabase.from('documentos_institucionales').update(update).eq('id', doc.id).select().single();
@@ -7049,16 +7062,22 @@ app.get('/api/verificar-documento', async (req, res) => {
     const { data: doc } = await supabase.from('documentos_institucionales')
       .select('folio, tipo, titular, datos, estado, created_at').eq('folio', f).maybeSingle();
     if (!doc) return res.status(404).json({ error: 'Documento no encontrado' });
-    const { data: cfg } = await supabase.from('config_institucion').select('nombre_agencia').eq('id', true).maybeSingle();
+    const { data: cfg } = await supabase.from('config_institucion').select('nombre_agencia, telefono, correo').eq('id', true).maybeSingle();
+    // Vencida automática si la fecha de vigencia ya pasó
+    const fv = doc.datos?.fecha_vencimiento ? new Date(doc.datos.fecha_vencimiento) : null;
+    const vencida = fv && fv < new Date(new Date().toDateString());
+    const estadoEfectivo = vencida && doc.estado === 'vigente' ? 'vencida' : doc.estado;
     res.json({
-      valido: doc.estado === 'vigente',
+      valido: estadoEfectivo === 'vigente',
       tipo: doc.tipo,
       folio: doc.folio,
       titular: doc.titular || doc.datos?.participante || doc.datos?.nombre || null,
-      detalle: doc.tipo === 'constancia_capacitacion' ? (doc.datos?.curso || null) : null,
+      detalle: doc.tipo === 'constancia_capacitacion' ? (doc.datos?.curso || null) : (doc.datos?.cargo || doc.datos?.puesto || null),
+      vigencia: doc.datos?.fecha_vencimiento || doc.datos?.vigencia_anios || null,
       fecha: doc.created_at,
       emisor: cfg?.nombre_agencia || 'Agencia Gerontológica Integral',
-      estado: doc.estado
+      estado: estadoEfectivo,
+      contacto: cfg?.telefono || cfg?.correo ? { telefono: cfg.telefono, correo: cfg.correo } : null
     });
   } catch (e) { res.status(500).json({ error: 'Error' }); }
 });

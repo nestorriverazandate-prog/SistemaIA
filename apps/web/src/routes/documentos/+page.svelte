@@ -7,6 +7,7 @@
  let docs = $state([]);
  let pacientes = $state([]);
  let trabajadores = $state([]);
+ let directivos = $state([]);
  let departamentos = $state([]);
  let cfg = $state(null);
  let loading = $state(true);
@@ -30,7 +31,10 @@
    participante: '', curso: '', horas: '', fecha: '', instructor: '', modalidad: 'presencial',
    tipo_doc: 'constancia', plantilla: 'acreditacion', firmante1: 'Director Institucional', firmante2: 'Responsable Académico',
    // credenciales
-   paciente_id: '', trabajador_id: '', vigencia_anios: 1
+   paciente_id: '', trabajador_id: '', vigencia_anios: 1,
+   // credencial directivo
+   directivo_id: '', nombre: '', cargo: 'Director General', id_institucional: '', area: 'Dirección General',
+   correo: '', telefono: '', fecha_emision: '', fecha_vencimiento: '', editar_id: null
   };
   disenando = true; error = ''; msg = '';
  }
@@ -54,6 +58,7 @@
    ]);
    pacientes = p.pacientes || p || [];
    trabajadores = (t.trabajadores || []).filter((x) => ['staff', 'cuidador', 'coordinador'].includes(x.rol));
+   directivos = (t.trabajadores || []).filter((x) => x.rol === 'admin' || x.rol === 'coordinador');
    departamentos = d.departamentos || [];
    cfg = c.configuracion;
   } catch {}
@@ -76,14 +81,32 @@
     if (!p) throw new Error('Selecciona un paciente');
     body = { tipo: form.tipo, titular: `${p.nombre || ''} ${p.apellido || ''}`.trim(), referencia_tipo: 'paciente', referencia_id: p.id,
      datos: { paciente_id: p.id, vigencia_anios: Number(form.vigencia_anios) || 1 } };
+   } else if (form.tipo === 'credencial_directivo') {
+    if (!form.nombre.trim()) throw new Error('El nombre es requerido');
+    const dir = directivos.find((x) => x.id === form.directivo_id);
+    body = { tipo: form.tipo, titular: form.nombre.trim(), referencia_tipo: 'perfil', referencia_id: dir?.id || null,
+     datos: {
+      nombre: form.nombre.trim(), cargo: form.cargo || 'Director General',
+      id_institucional: form.id_institucional || null, area: form.area || null,
+      correo: form.correo || null, telefono: form.telefono || null,
+      fecha_emision: form.fecha_emision || null, fecha_vencimiento: form.fecha_vencimiento || null,
+      vigencia_anios: Number(form.vigencia_anios) || 1,
+      trabajador_id: dir?.id || null
+     }};
+    if (form.editar_id) body.editar = true;
    } else {
     const t = trabajadores.find((x) => x.id === form.trabajador_id);
     if (!t) throw new Error('Selecciona un trabajador');
     body = { tipo: form.tipo, titular: t.nombre || t.email, referencia_tipo: 'perfil', referencia_id: t.id,
      datos: { trabajador_id: t.id, vigencia_anios: Number(form.vigencia_anios) || 1 } };
    }
-   const r = await api.crearDocumento(body);
-   ultimoDoc = r.documento;
+   if (form.editar_id) {
+    const r = await api.actualizarDocumento(form.editar_id, { datos: body.datos, titular: body.titular });
+    ultimoDoc = r.documento;
+   } else {
+    const r = await api.crearDocumento(body);
+    ultimoDoc = r.documento;
+   }
    disenando = false;
    msg = `Documento generado: ${r.documento.folio}`;
    await cargar();
@@ -91,29 +114,44 @@
   finally { formSaving = false; }
  }
 
- async function cancelarDoc(d) {
-  const motivo = prompt(`Motivo de cancelación de ${d.folio}:`);
+ async function cambiarEstado(d, estado) {
+  const motivos = { suspendida: 'Motivo de suspensión:', vencida: 'Marcar como vencida (nota opcional):', vigente: 'Motivo (opcional):' };
+  const motivo = estado === 'cancelado' ? prompt(`Motivo de cancelación de ${d.folio}:`) : (motivos[estado] ? prompt(motivos[estado]) : '');
   if (motivo === null) return;
-  try { await api.actualizarDocumento(d.id, { estado: 'cancelado', motivo_cancelacion: motivo || null }); await cargar(); }
+  try { await api.actualizarDocumento(d.id, { estado, motivo_cancelacion: motivo || null }); await cargar(); }
   catch (e) { error = e.message; }
  }
+ function editarDoc(d) {
+  if (d.tipo !== 'credencial_directivo') return;
+  const x = d.datos || {};
+  abrirDiseno('credencial_directivo');
+  Object.assign(form, {
+   editar_id: d.id, directivo_id: x.trabajador_id || '', nombre: x.nombre || d.titular || '',
+   cargo: x.cargo || 'Director General', id_institucional: x.id_institucional || '', area: x.area || '',
+   correo: x.correo || '', telefono: x.telefono || '', fecha_emision: x.fecha_emision || '',
+   fecha_vencimiento: x.fecha_vencimiento || '', vigencia_anios: x.vigencia_anios || 1
+  });
+ }
+ function verDoc(d) { window.open(`/documentos/vista?f=${d.folio}`, '_blank'); }
  async function renovarDoc(d) {
   if (!confirm(`¿Generar un documento nuevo (renovación) para ${d.titular || d.folio}?`)) return;
   try { const r = await api.actualizarDocumento(d.id, { accion: 'renovar' }); msg = `Renovado: ${r.documento.folio}`; await cargar(); }
   catch (e) { error = e.message; }
  }
- function verDoc(d) { window.open(`/documentos/vista?f=${d.folio}`, '_blank'); }
 
  const conteos = $derived({
   constancia_capacitacion: docs.filter((d) => d.tipo === 'constancia_capacitacion').length,
   credencial_paciente: docs.filter((d) => d.tipo === 'credencial_paciente').length,
-  credencial_trabajador: docs.filter((d) => d.tipo === 'credencial_trabajador').length
+  credencial_trabajador: docs.filter((d) => d.tipo === 'credencial_trabajador').length,
+  credencial_directivo: docs.filter((d) => d.tipo === 'credencial_directivo').length
  });
  const TARJETAS = [
   { tipo: 'constancia_capacitacion', titulo: 'Constancias de capacitación', desc: 'Cursos, talleres y diplomados — formato carta horizontal con QR de verificación.', icono: '📜' },
   { tipo: 'credencial_paciente', titulo: 'Credenciales de pacientes', desc: 'Credencial CR80 con foto, expediente y contacto de emergencia — frente y reverso.', icono: '🪪' },
-  { tipo: 'credencial_trabajador', titulo: 'Credenciales de trabajadores', desc: 'Credencial profesional CR80 con foto, puesto, departamento y vigencia.', icono: '💼' }
+  { tipo: 'credencial_trabajador', titulo: 'Credenciales de trabajadores', desc: 'Credencial profesional CR80 con foto, puesto, departamento y vigencia.', icono: '💼' },
+  { tipo: 'credencial_directivo', titulo: 'Credencial del directivo', desc: 'Credencial ejecutiva CR80 con diseño institucional, cargo, QR y firma — nivel directivo.', icono: '🎖️' }
  ];
+ const TIPO_LABEL = { constancia_capacitacion: 'Constancia', credencial_paciente: 'Cred. paciente', credencial_trabajador: 'Cred. trabajador', credencial_directivo: 'Cred. directivo' };
 
  onMount(async () => {
   if (!getToken()) { loading = false; return; }
@@ -173,6 +211,7 @@
      <option value="constancia_capacitacion">Constancias</option>
      <option value="credencial_paciente">Credenciales de pacientes</option>
      <option value="credencial_trabajador">Credenciales de trabajadores</option>
+     <option value="credencial_directivo">Credencial del directivo</option>
     </select>
     <button class="mini ghost" onclick={cargar}>Filtrar</button>
    </div>
@@ -184,14 +223,16 @@
     {#each docs as d (d.id)}
      <tr>
       <td class="folio">{d.folio}</td>
-      <td>{d.tipo === 'constancia_capacitacion' ? 'Constancia' : d.tipo === 'credencial_paciente' ? 'Cred. paciente' : 'Cred. trabajador'}</td>
+      <td>{TIPO_LABEL[d.tipo] || d.tipo}</td>
       <td>{d.titular || '—'}</td>
       <td class="muted small">{new Date(d.created_at).toLocaleDateString('es-MX')}<br />{d.generado_por_nombre || ''}</td>
       <td><span class="chip estado-{d.estado}">{d.estado}</span></td>
       <td class="acciones">
        <button class="mini" onclick={() => verDoc(d)}>Ver / Imprimir</button>
+       {#if esAdmin && d.tipo === 'credencial_directivo'}<button class="mini ghost" onclick={() => editarDoc(d)}>Editar</button>{/if}
        {#if puedeDoc && d.estado === 'vigente'}<button class="mini ghost" onclick={() => renovarDoc(d)}>Renovar</button>{/if}
-       {#if esAdmin && d.estado === 'vigente'}<button class="mini warn" onclick={() => cancelarDoc(d)}>Cancelar</button>{/if}
+       {#if esAdmin && d.estado === 'vigente'}<button class="mini warn" onclick={() => cambiarEstado(d, 'suspendida')}>Suspender</button><button class="mini warn" onclick={() => cambiarEstado(d, 'cancelado')}>Cancelar</button>{/if}
+       {#if esAdmin && (d.estado === 'suspendida' || d.estado === 'vencida' || d.estado === 'cancelado')}<button class="mini ok" onclick={() => cambiarEstado(d, 'vigente')}>Reactivar</button>{/if}
       </td>
      </tr>
     {/each}
@@ -204,7 +245,7 @@
 {#if disenando && form}
  <div class="overlay" onclick={() => (disenando = false)}></div>
  <div class="modal">
-  <div class="m-head"><b>{form.tipo === 'constancia_capacitacion' ? 'Constancia de capacitación' : form.tipo === 'credencial_paciente' ? 'Credencial de paciente' : 'Credencial de trabajador'}</b><button class="x" onclick={() => (disenando = false)}>✕</button></div>
+  <div class="m-head"><b>{form.tipo === 'constancia_capacitacion' ? 'Constancia de capacitación' : form.tipo === 'credencial_paciente' ? 'Credencial de paciente' : form.tipo === 'credencial_trabajador' ? 'Credencial de trabajador' : form.editar_id ? 'Editar credencial de directivo' : 'Credencial del directivo'}</b><button class="x" onclick={() => (disenando = false)}>✕</button></div>
 
   {#if form.tipo === 'constancia_capacitacion'}
    <div class="grid2">
@@ -228,7 +269,7 @@
    </label>
    <label>Vigencia (años)<input type="number" min="1" max="10" bind:value={form.vigencia_anios} /></label>
    <p class="muted small">Se recuperarán automáticamente nombre, foto, número de expediente y contacto de emergencia del expediente.</p>
-  {:else}
+  {:else if form.tipo === 'credencial_trabajador'}
    <label>Trabajador *
     <select bind:value={form.trabajador_id}>
      <option value="">— Seleccionar —</option>
@@ -237,6 +278,28 @@
    </label>
    <label>Vigencia (años)<input type="number" min="1" max="10" bind:value={form.vigencia_anios} /></label>
    <p class="muted small">Se recuperarán foto, profesión, puesto, departamento y número de empleado del expediente del trabajador.</p>
+  {:else}
+   <label>Perfil institucional (opcional — autocompleta nombre y foto)
+    <select bind:value={form.directivo_id} onchange={() => {
+     const d = directivos.find((x) => x.id === form.directivo_id);
+     if (d && !form.nombre) form.nombre = d.nombre || '';
+    }}>
+     <option value="">— Captura manual —</option>
+     {#each directivos as d (d.id)}<option value={d.id}>{d.nombre || d.email}{d.puesto ? ' — ' + d.puesto : ''}</option>{/each}
+    </select>
+   </label>
+   <div class="grid2">
+    <label class="span2">Nombre completo *<input bind:value={form.nombre} placeholder="Nombre del directivo" /></label>
+    <label>Cargo institucional<input bind:value={form.cargo} placeholder="Director General" /></label>
+    <label>N° de identificación<input bind:value={form.id_institucional} placeholder="ID institucional" /></label>
+    <label>Área / departamento<input bind:value={form.area} placeholder="Dirección General" /></label>
+    <label>Vigencia (años)<input type="number" min="1" max="10" bind:value={form.vigencia_anios} /></label>
+    <label>Correo institucional<input type="email" bind:value={form.correo} /></label>
+    <label>Teléfono institucional<input bind:value={form.telefono} /></label>
+    <label>Fecha de expedición<input type="date" bind:value={form.fecha_emision} /></label>
+    <label>Fecha de vencimiento<input type="date" bind:value={form.fecha_vencimiento} /></label>
+   </div>
+   <p class="muted small">La fotografía se toma del perfil institucional vinculado (si existe). El diseño incluye franja ejecutiva con detalles dorados, firma del titular y QR de verificación.</p>
   {/if}
 
   {#if error}<p class="error">{error}</p>{/if}

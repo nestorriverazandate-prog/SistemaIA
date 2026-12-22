@@ -48,6 +48,23 @@
     extras.departamento = deps.departamentos?.find((x) => x.id === t?.departamento_id)?.nombre || '';
    } catch {}
   }
+  if (doc.tipo === 'credencial_directivo') {
+   try {
+    if (d.trabajador_id) {
+     const [t, foto] = await Promise.all([
+      api.trabajadores().then((r) => (r.trabajadores || []).find((x) => x.id === d.trabajador_id)).catch(() => null),
+      api.fotoPerfil(d.trabajador_id).then((r) => r.url).catch(() => '')
+     ]);
+     fotoTrabajador = foto;
+     extras.trabajador = t;
+    }
+    // Autocompletar correo/teléfono del perfil si no se capturaron
+    if ((!d.correo || !d.telefono) && extras.trabajador) {
+     d.correo = d.correo || extras.trabajador.correo || '';
+     d.telefono = d.telefono || extras.trabajador.telefono || '';
+    }
+   } catch {}
+  }
  }
 
  onMount(async () => {
@@ -73,9 +90,17 @@
  const trabajador = $derived(extras.trabajador || {});
  const vigencia = $derived.by(() => {
   if (!doc) return '';
-  const anios = Number(d.vigencia_anios) || 1;
+  if (doc.datos?.fecha_vencimiento) return new Date(doc.datos.fecha_vencimiento + 'T12:00:00').toLocaleDateString('es-MX');
+  const anios = Number(doc.datos?.vigencia_anios) || 1;
   const f = new Date(doc.created_at); f.setFullYear(f.getFullYear() + anios);
   return f.toLocaleDateString('es-MX');
+ });
+ const esDirectivo = $derived(doc?.tipo === 'credencial_directivo');
+ const estadoVisual = $derived.by(() => {
+  if (!doc) return '';
+  const fv = doc.datos?.fecha_vencimiento;
+  if (fv && new Date(fv) < new Date(new Date().toDateString())) return 'VENCIDA';
+  return { vigente: 'VIGENTE', vencida: 'VENCIDA', suspendida: 'SUSPENDIDA', cancelado: 'CANCELADA' }[doc.estado] || doc.estado.toUpperCase();
  });
  const tituloDoc = $derived(d.tipo_doc === 'diploma' ? 'DIPLOMA' : d.tipo_doc === 'asistencia' ? 'CONSTANCIA DE ASISTENCIA' : 'CONSTANCIA DE CAPACITACIÓN');
  const leyendaDoc = $derived(d.plantilla === 'participacion' ? 'por su participación' : d.plantilla === 'asistencia' ? 'por su asistencia' : 'por haber concluido satisfactoriamente');
@@ -132,21 +157,28 @@
   <!-- ===== CREDENCIAL CR80 — frente y reverso ===== -->
   <div class="cred-grid">
    <!-- FRENTE -->
-   <section class="cred cred-frente">
+   <section class="cred cred-frente" class:cred-directivo={esDirectivo}>
     <div class="cr-band"></div>
+    {#if esDirectivo}<div class="cr-oro"></div>{/if}
     <div class="cr-top">
      <img src="/logo.png" alt="AGI" class="cr-logo" />
      <div class="cr-agency"><b>{nombreAgencia}</b><span>Ciudad Juárez, Chihuahua</span></div>
     </div>
     <div class="cr-cuerpo">
      <div class="cr-foto">
-      {#if doc.tipo === 'credencial_paciente' && fotoPaciente}<img src={fotoPaciente} alt="" />{:else if doc.tipo === 'credencial_trabajador' && fotoTrabajador}<img src={fotoTrabajador} alt="" />{:else}<div class="cr-iniciales">{(doc.titular || '?').split(' ').map(w => w[0]).slice(0,2).join('')}</div>{/if}
+      {#if (doc.tipo === 'credencial_trabajador' || doc.tipo === 'credencial_directivo') && fotoTrabajador}<img src={fotoTrabajador} alt="" />{:else if doc.tipo === 'credencial_paciente' && fotoPaciente}<img src={fotoPaciente} alt="" />{:else}<div class="cr-iniciales">{(doc.titular || '?').split(' ').map(w => w[0]).slice(0,2).join('')}</div>{/if}
      </div>
      <div class="cr-info">
       <b class="cr-nombre">{doc.titular}</b>
       {#if doc.tipo === 'credencial_paciente'}
        <span>N° EXP: {extras.expediente || '—'}</span>
        <span class="cr-leyenda">PERSONA USUARIA DE SERVICIOS GERONTOLÓGICOS</span>
+      {:else if doc.tipo === 'credencial_directivo'}
+       <span class="cr-cargo">{d.cargo || 'Director General'}</span>
+       <span>{nombreAgencia}</span>
+       {#if d.area}<span>{d.area}</span>{/if}
+       {#if d.id_institucional}<span>ID: {d.id_institucional}</span>{/if}
+       <span class="cr-leyenda cr-leyenda-oro">IDENTIFICACIÓN INSTITUCIONAL</span>
       {:else}
        <span>{trabajador.puesto || trabajador.profesion || 'Personal'}</span>
        {#if trabajador.profesion}<span>{trabajador.profesion}</span>{/if}
@@ -158,21 +190,28 @@
     <div class="cr-folio"><span>{doc.folio}</span></div>
    </section>
    <!-- REVERSO -->
-   <section class="cred cred-reverso">
+   <section class="cred cred-reverso" class:cred-directivo={esDirectivo}>
     <div class="cr-band"></div>
+    {#if esDirectivo}<div class="cr-oro"></div>{/if}
     <div class="cr-back-info">
      {#if doc.tipo === 'credencial_paciente'}
       <h4>En caso de emergencia</h4>
       {#if paciente.contacto_emergencia}<p><b>Responsable:</b> {paciente.contacto_emergencia}</p>{/if}
       {#if paciente.telefono_emergencia}<p><b>Teléfono:</b> {paciente.telefono_emergencia}</p>{/if}
       {#if cfg?.telefono}<p><b>Institución:</b> {cfg.telefono}</p>{/if}
+     {:else if doc.tipo === 'credencial_directivo'}
+      <h4>{nombreAgencia}</h4>
+      {#if d.correo}<p>{d.correo}</p>{/if}
+      {#if d.telefono || cfg?.telefono}<p>Tel: {d.telefono || cfg?.telefono}</p>{/if}
+      <div class="cr-firma-back"><div class="cr-linea-firma"></div><span>Firma del titular</span></div>
+      <p class="cr-aviso">Documento de identificación institucional. Uso exclusivo del titular.</p>
      {:else}
       <h4>{nombreAgencia}</h4>
       {#if cfg?.telefono}<p>Tel: {cfg.telefono}</p>{/if}
       {#if cfg?.direccion}<p>{cfg.direccion}</p>{/if}
       <p class="cr-aviso">CREDENCIAL PROPIEDAD DE LA INSTITUCIÓN. En caso de pérdida, reportar de inmediato.</p>
      {/if}
-     <div class="cr-qr-back"><img src={qrUrl} alt="QR" /><span>Vigente hasta {vigencia}</span></div>
+     <div class="cr-qr-back"><img src={qrUrl} alt="QR" /><span>{esDirectivo ? estadoVisual + ' · ' : ''}Vigente hasta {vigencia}</span></div>
     </div>
     <div class="cr-folio"><span>{doc.folio}</span></div>
    </section>
@@ -239,6 +278,16 @@
  .cr-qr-back { display: flex; align-items: center; gap: 2.5mm; margin-top: auto; padding-bottom: 2mm; }
  .cr-qr-back img { width: 18mm; height: 18mm; }
  .cr-qr-back span { font-size: 5pt; color: #666; }
+
+ /* ===== Credencial directivo — línea ejecutiva ===== */
+ .cred-directivo { border-color: #8a6d1f; }
+ .cred-directivo .cr-band { background: linear-gradient(180deg, #1b3a5c 0%, #2e7d74 60%, #c9a227 100%); }
+ .cr-oro { position: absolute; left: 0; right: 0; top: 9.5mm; height: 0.5mm; background: linear-gradient(90deg, transparent, #c9a227 20%, #c9a227 80%, transparent); }
+ .cr-cargo { font-size: 9.5pt !important; font-weight: 800 !important; letter-spacing: 1.2px; color: #8a6d1f !important; text-transform: uppercase; }
+ .cr-leyenda-oro { color: #8a6d1f !important; }
+ .cr-firma-back { margin-top: auto; padding-bottom: 1.5mm; width: 45mm; }
+ .cr-linea-firma { border-top: 0.3mm solid #333; margin-bottom: .8mm; }
+ .cr-firma-back span { font-size: 5pt; color: #666; }
 
  @media print {
   .no-print { display: none !important; }

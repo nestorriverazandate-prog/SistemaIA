@@ -10,8 +10,10 @@
  const TIPO_LABEL = {
   constancia_capacitacion: 'Constancia de capacitación',
   credencial_paciente: 'Credencial de paciente',
-  credencial_trabajador: 'Credencial de trabajador'
+  credencial_trabajador: 'Credencial de trabajador',
+  credencial_directivo: 'Credencial de directivo'
  };
+ const ESTADO_LABEL = { vigente: 'Vigente', vencida: 'Vencida', suspendida: 'Suspendida', cancelado: 'Cancelada' };
 
  async function verificar(f) {
   const target = f || folio.trim();
@@ -51,10 +53,12 @@
      <tr><td>Tipo</td><td><b>{TIPO_LABEL[resultado.tipo] || resultado.tipo}</b></td></tr>
      <tr><td>Folio</td><td class="mono">{resultado.folio}</td></tr>
      {#if resultado.titular}<tr><td>Titular</td><td>{resultado.titular}</td></tr>{/if}
-     {#if resultado.detalle}<tr><td>Detalle</td><td>{resultado.detalle}</td></tr>{/if}
+     {#if resultado.detalle}<tr><td>{resultado.tipo === 'constancia_capacitacion' ? 'Curso' : 'Cargo'}</td><td>{resultado.detalle}</td></tr>{/if}
+     {#if resultado.vigencia}<tr><td>Vigencia</td><td>{resultado.vigencia ? (resultado.tipo === 'credencial_directivo' ? new Date(resultado.vigencia + 'T12:00:00').toLocaleDateString('es-MX') : resultado.vigencia + ' año(s)') : '—'}</td></tr>{/if}
      <tr><td>Fecha de emisión</td><td>{resultado.fecha ? new Date(resultado.fecha).toLocaleDateString('es-MX') : '—'}</td></tr>
      <tr><td>Emisor</td><td>{resultado.emisor}</td></tr>
-     <tr><td>Estado</td><td>{resultado.estado === 'vigente' ? 'Vigente' : 'Cancelado'}</td></tr>
+     {#if resultado.contacto?.telefono}<tr><td>Contacto</td><td>{resultado.contacto.telefono}{resultado.contacto.correo ? ' · ' + resultado.contacto.correo : ''}</td></tr>{/if}
+     <tr><td>Estado</td><td><b class:bad={!resultado.valido}>{ESTADO_LABEL[resultado.estado] || resultado.estado}</b></td></tr>
     </tbody></table>
    </div>
   {/if}
@@ -77,6 +81,7 @@
  .resultado.invalido { border-color: #b91c1c; }
  .sello { font-weight: 800; letter-spacing: .05em; margin-bottom: .8rem; }
  .valido .sello { color: #15803d; } .invalido .sello { color: #b91c1c; }
+ .bad { color: #b91c1c; }
  table { width: 100%; border-collapse: collapse; font-size: .88rem; }
  td { padding: .4rem .2rem; border-bottom: 1px solid oklch(0.95 0.01 220); }
  td:first-child { color: #777; width: 40%; }
