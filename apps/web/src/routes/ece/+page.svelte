@@ -37,12 +37,12 @@
 
  // ===== Constantes =====
  const SECCIONES = [
-  { id: 'identificacion', n: 1, label: 'Identificación del paciente' },
+  { id: 'identificacion', n: 1, label: 'Identificación del paciente', tipos: ['identificacion'] },
   { id: 'historia', n: 2, label: 'Historia clínica' },
   { id: 'ant_heredofamiliar', n: 3, label: 'Antecedentes heredofamiliares', tipos: ['antecedente_heredofamiliar'] },
-  { id: 'ant_patologico', n: 4, label: 'Antecedentes patológicos', tipos: ['antecedente_patologico'] },
+  { id: 'ant_patologico', n: 4, label: 'Antecedentes patológicos', tipos: ['antecedente_patologico', 'antecedente_alergias'] },
   { id: 'ant_no_patologico', n: 5, label: 'Antecedentes no patológicos', tipos: ['antecedente_no_patologico'] },
-  { id: 'interrogatorio', n: 6, label: 'Interrogatorio y padecimiento actual', tipos: ['interrogatorio'] },
+  { id: 'interrogatorio', n: 6, label: 'Interrogatorio y padecimiento actual', tipos: ['interrogatorio', 'interrogatorio_aparato'] },
   { id: 'exploracion', n: 7, label: 'Exploración física', tipos: ['exploracion'] },
   { id: 'signos', n: 8, label: 'Signos vitales', tipos: ['signos_vitales'] },
   { id: 'diagnosticos', n: 9, label: 'Diagnósticos y problemas', tipos: ['diagnostico'] },
@@ -111,10 +111,65 @@
   for (const [k, v] of Object.entries(c)) {
    if (v == null || v === '') continue;
    const etiqueta = catalogos?.tipos?.[r.tipo]?.campos?.find((x) => x.k === k)?.l || k;
-   partes.push(`${etiqueta}: ${v}`);
+   partes.push(`${etiqueta}: ${textoValor(r.tipo, k, v)}`);
    if (partes.length >= 4) break;
   }
   return partes.join(' · ') || r.resumen || '';
+ }
+
+ function toggleMulti(k, v) {
+  const a = new Set(formData[k] || []);
+  a.has(v) ? a.delete(v) : a.add(v);
+  formData[k] = [...a];
+ }
+ // IMC automático en signos vitales
+ $effect(() => {
+  if (formTipo !== 'signos_vitales') return;
+  const p = Number(formData.peso), t = Number(formData.talla);
+  formData.imc = p > 0 && t > 0 ? (p / ((t / 100) ** 2)).toFixed(1) : '';
+ });
+ // Puntaje e interpretación en vivo para instrumentos con reactivos/medida
+ function puntajeActual() {
+  const meta = catalogos?.instrumentos?.[valForm?.instrumento];
+  if (!meta || !valForm) return null;
+  if (meta.reactivos) {
+   let t = 0, n = 0;
+   for (const p of meta.preguntas) {
+    const v = valForm.respuestas[p.k];
+    if (v == null || v === '') continue;
+    const o = p.opciones.find((x) => String(x.v) === String(v));
+    if (o) { t += Number(o.puntos) || 0; n++; }
+   }
+   return n ? t : null;
+  }
+  if (meta.medida) { const x = Number(valForm.respuestas[meta.medida.k]); return isNaN(x) ? null : x; }
+  return valForm.puntaje === '' || valForm.puntaje == null ? null : Number(valForm.puntaje);
+ }
+ function interpActual() {
+  const meta = catalogos?.instrumentos?.[valForm?.instrumento];
+  const p = puntajeActual();
+  if (!meta?.rangos || p == null) return '';
+  return meta.rangos.find((x) => p >= x.min && p <= x.max)?.texto || '';
+ }
+ const puntajeVal = $derived(puntajeActual());
+ const interpVal = $derived(interpActual());
+
+ // Opciones de un campo: catálogo de ece_catalogos o lista fija
+ function opcionesDe(c) {
+  if (c.catalogo) return (catalogos?.catalogos || []).filter((x) => x.clave === c.catalogo).map((x) => ({ v: x.descripcion, l: x.descripcion }));
+  return (c.opciones || []).map((o) => ({ v: o, l: c.opcionesLabels?.[o] || o }));
+ }
+ function visibleCampo(c) {
+  return !c.visibleSi || String(formData[c.visibleSi.k] ?? '') === String(c.visibleSi.valor);
+ }
+ // Texto legible de un valor guardado (etiquetas, "Otro", multiselección)
+ function textoValor(tipo, k, v) {
+  if (Array.isArray(v)) return v.join(', ');
+  if (k.endsWith('_otro')) return `Especificación: ${v}`;
+  if (v === '__otro') return 'Otro (ver especificación)';
+  const c = catalogos?.tipos?.[tipo]?.campos?.find((x) => x.k === k);
+  if (c?.opcionesLabels?.[v]) return c.opcionesLabels[v];
+  return String(v);
  }
  const tiposDeSeccion = $derived((secActual?.tipos || []).filter((t) => permiteTipo(t)));
 
@@ -235,13 +290,16 @@
   const meta = catalogos?.instrumentos?.[inst];
   const respuestas = {};
   if (val) Object.assign(respuestas, val.respuestas || {});
+  else if (meta?.reactivos) for (const p of meta.preguntas) respuestas[p.k] = '';
+  else if (meta?.medida) respuestas[meta.medida.k] = '';
   else for (const it of meta?.items || []) respuestas[it] = '';
   valForm = { instrumento: inst, respuestas, puntaje: val?.puntaje ?? '', interpretacion: val?.interpretacion || '', notas: val?.notas || '', fecha: val?.fecha || new Date().toISOString().slice(0, 10), nombre: val?.nombre || meta?.label || inst, editId: val?.id || null, estado: val?.estado };
  }
  async function guardarValoracion() {
   formSaving = true; error = '';
   try {
-   const body = { paciente_id: exp.paciente.id, instrumento: valForm.instrumento, respuestas: valForm.respuestas, puntaje: valForm.puntaje === '' ? null : Number(valForm.puntaje), interpretacion: valForm.interpretacion, notas: valForm.notas, fecha: valForm.fecha, nombre: valForm.nombre };
+   const autoP = puntajeVal;
+   const body = { paciente_id: exp.paciente.id, instrumento: valForm.instrumento, respuestas: valForm.respuestas, puntaje: autoP ?? (valForm.puntaje === '' ? null : Number(valForm.puntaje)), interpretacion: valForm.interpretacion || interpVal || null, notas: valForm.notas, fecha: valForm.fecha, nombre: valForm.nombre };
    if (valForm.editId) await api.eceEditarValoracion(valForm.editId, body);
    else await api.eceCrearValoracion(body);
    valForm = null; msg = 'Valoración guardada en borrador';
@@ -745,8 +803,8 @@
   {#if reg.resumen}<p>{reg.resumen}</p>{/if}
   {#if resumenReg(reg)}<p class="small">{resumenReg(reg)}</p>{/if}
   {#each Object.entries(reg.contenido || {}) as [k, v]}
-   {#if v != null && v !== '' && !(reg.resumen && resumenReg(reg).includes(String(v)))}
-    <p class="small"><strong>{catalogos?.tipos?.[reg.tipo]?.campos?.find((c) => c.k === k)?.l || k}:</strong> {v}</p>
+   {#if v != null && v !== '' && !(reg.resumen && resumenReg(reg).includes(String(Array.isArray(v) ? v.join(', ') : v)))}
+    <p class="small"><strong>{k.endsWith('_otro') ? 'Especificación' : (catalogos?.tipos?.[reg.tipo]?.campos?.find((c) => c.k === k)?.l || k)}:</strong> {textoValor(reg.tipo, k, v)}</p>
    {/if}
   {/each}
   {#if (adendasPorReg[reg.id] || []).length}
@@ -797,20 +855,40 @@
    <h3>{formRegistro ? 'Editar' : 'Nuevo'}: {catalogos.tipos[formTipo].label}</h3>
    <p class="muted small">Sección: {catalogos.tipos[formTipo].seccion} · El registro queda en borrador hasta que lo firmes.</p>
    {#each catalogos.tipos[formTipo].campos as c (c.k)}
-    <div class="frow">
-     <label>{c.l}</label>
-     {#if c.tipo === 'textarea'}
-      <textarea bind:value={formData[c.k]} rows="3"></textarea>
-     {:else if c.tipo === 'select'}
-      <select bind:value={formData[c.k]}><option value="">—</option>{#each c.opciones as o}<option value={o}>{o}</option>{/each}</select>
-     {:else if c.tipo === 'date'}
-      <input type="date" bind:value={formData[c.k]} />
-     {:else if c.tipo === 'number'}
-      <input type="number" step="any" bind:value={formData[c.k]} />
-     {:else}
-      <input bind:value={formData[c.k]} />
-     {/if}
-    </div>
+    {#if visibleCampo(c)}
+     <div class="frow">
+      <label>{c.l}</label>
+      {#if c.tipo === 'textarea'}
+       <textarea bind:value={formData[c.k]} rows="3"></textarea>
+      {:else if c.tipo === 'select'}
+       <select bind:value={formData[c.k]}>
+        <option value="">—</option>
+        {#each opcionesDe(c) as o}<option value={o.v}>{o.l}</option>{/each}
+        {#if c.otro}<option value="__otro">Otro…</option>{/if}
+       </select>
+       {#if c.otro && formData[c.k] === '__otro'}
+        <input class="otro-in" placeholder="Especifique…" bind:value={formData[c.k + '_otro']} />
+       {/if}
+      {:else if c.tipo === 'catalogo'}
+       <input list="cat-{c.k}" placeholder="Buscar en catálogo o escribir…" bind:value={formData[c.k]} />
+       <datalist id="cat-{c.k}">{#each opcionesDe(c) as o}<option value={o.l}></option>{/each}</datalist>
+      {:else if c.tipo === 'multiselect'}
+       <div class="chk-grid">
+        {#each opcionesDe(c) as o}
+         <label class="chk"><input type="checkbox" checked={(formData[c.k] || []).includes(o.v)} onchange={() => toggleMulti(c.k, o.v)} /> {o.l}</label>
+        {/each}
+       </div>
+      {:else if c.tipo === 'bool'}
+       <label class="chk"><input type="checkbox" checked={!!formData[c.k]} onchange={(e) => (formData[c.k] = e.target.checked ? 'si' : '')} /> Sí</label>
+      {:else if c.tipo === 'date'}
+       <input type="date" bind:value={formData[c.k]} />
+      {:else if c.tipo === 'number'}
+       <input type="number" step="any" bind:value={formData[c.k]} />
+      {:else}
+       <input bind:value={formData[c.k]} />
+      {/if}
+     </div>
+    {/if}
    {/each}
    {#if formTipo === 'documento'}
     <div class="frow">
@@ -837,11 +915,27 @@
    {#if catalogos.instrumentos[valForm.instrumento].nota}<p class="muted small">{catalogos.instrumentos[valForm.instrumento].nota}</p>{/if}
    <div class="frow"><label>Nombre</label><input bind:value={valForm.nombre} /></div>
    <div class="frow"><label>Fecha</label><input type="date" bind:value={valForm.fecha} /></div>
-   {#each catalogos.instrumentos[valForm.instrumento].items as item}
-    <div class="frow"><label>{item}</label><input bind:value={valForm.respuestas[item]} /></div>
-   {/each}
-   <div class="frow"><label>Puntaje</label><input type="number" step="any" bind:value={valForm.puntaje} /></div>
-   <div class="frow"><label>Interpretación</label><textarea bind:value={valForm.interpretacion} rows="2"></textarea></div>
+   {#if catalogos.instrumentos[valForm.instrumento].reactivos}
+    {#each catalogos.instrumentos[valForm.instrumento].preguntas as p (p.k)}
+     <div class="frow"><label>{p.texto}</label>
+      <select bind:value={valForm.respuestas[p.k]}>
+       <option value="">— Responder —</option>
+       {#each p.opciones as o}<option value={o.v}>{o.texto}{o.puntos ? ' (+' + o.puntos + ')' : ''}</option>{/each}
+      </select>
+     </div>
+    {/each}
+    <p class="small puntaje-line"><strong>Puntaje:</strong> {puntajeVal ?? '—'}{interpVal ? ' · ' + interpVal : ''}</p>
+   {:else if catalogos.instrumentos[valForm.instrumento].medida}
+    {@const md = catalogos.instrumentos[valForm.instrumento].medida}
+    <div class="frow"><label>{md.label}</label><input type="number" step="any" bind:value={valForm.respuestas[md.k]} /></div>
+    <p class="small puntaje-line"><strong>Resultado:</strong> {puntajeVal ?? '—'}{puntajeVal != null ? ' ' + (md.unidad || '') : ''}{interpVal ? ' · ' + interpVal : ''}</p>
+   {:else}
+    {#each catalogos.instrumentos[valForm.instrumento].items as item}
+     <div class="frow"><label>{item}</label><input bind:value={valForm.respuestas[item]} /></div>
+    {/each}
+    <div class="frow"><label>Puntaje</label><input type="number" step="any" bind:value={valForm.puntaje} /></div>
+    <div class="frow"><label>Interpretación</label><textarea bind:value={valForm.interpretacion} rows="2"></textarea></div>
+   {/if}
    <div class="frow"><label>Notas</label><textarea bind:value={valForm.notas} rows="2"></textarea></div>
    <div class="acciones">
     <button onclick={guardarValoracion} disabled={formSaving}>{formSaving ? 'Guardando…' : 'Guardar borrador'}</button>
@@ -945,6 +1039,11 @@ input, select, textarea { padding: .5rem .6rem; border: 1px solid oklch(0.86 0.0
 textarea { width: 100%; box-sizing: border-box; }
 .formcard { background: oklch(0.98 0.008 140); border: 1px solid oklch(0.92 0.02 85); border-radius: 10px; padding: .9rem; margin-top: .8rem; }
 .overlay { position: fixed; inset: 0; background: rgba(20,25,35,.45); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 1rem; }
+.chk-grid { display: flex; flex-direction: column; gap: .3rem; padding: .3rem 0; }
+.chk { display: flex; align-items: center; gap: .45rem; font-weight: 400 !important; font-size: .85rem !important; cursor: pointer; }
+.chk input { width: auto; }
+.otro-in { margin-top: .3rem; }
+.puntaje-line { background: oklch(0.95 0.03 218); border-radius: 8px; padding: .45rem .7rem; }
 .modal { background: #fff; border-radius: 14px; padding: 1.4rem; max-width: 640px; width: 100%; max-height: 88vh; overflow-y: auto; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
 .selpac select { width: 100%; padding: .6rem; font-size: .9rem; }
 table { width: 100%; border-collapse: collapse; font-size: .82rem; }

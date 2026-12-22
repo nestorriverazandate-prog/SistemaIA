@@ -28,41 +28,136 @@ function ambitosDe(perfil) {
 // campos: definición de la estructura JSON del contenido
 const campo = (k, l, tipo = 'text', extra = {}) => ({ k, l, tipo, ...extra });
 
+// Opciones de campo: 'select' | 'multiselect' | 'catalogo' (buscador sobre
+// ece_catalogos por clave) | 'bool' | 'number' | 'date' | 'text' | 'textarea'.
+// extra.otro=true agrega campo libre "Especifique"; extra.visibleSi={k,valor}
+// muestra el campo solo cuando otro campo vale ese valor.
+const cat = (k, l, clave, extra = {}) => campo(k, l, 'catalogo', { catalogo: clave, ...extra });
+const sel = (k, l, opciones, extra = {}) => campo(k, l, 'select', { opciones, ...extra });
+const ESTADOS_DX = ['medico', 'funcional', 'gerontologico', 'enfermeria'];
+const REGIONES_EXPLORACION = [
+  ['habitus', 'Habitus exterior'], ['cabeza', 'Cabeza'], ['cuello', 'Cuello'],
+  ['torax', 'Tórax'], ['abdomen', 'Abdomen'], ['extremidades', 'Extremidades'],
+  ['piel', 'Piel y tegumentos'], ['neurologica', 'Estado neurológico']
+];
+const SISTEMAS_APARATO = [
+  'Sistema cardiovascular', 'Sistema respiratorio', 'Sistema digestivo',
+  'Sistema genitourinario', 'Sistema musculoesquelético', 'Sistema nervioso',
+  'Sistema endocrino', 'Sistema tegumentario', 'Órganos de los sentidos'
+];
+const CAMPOS_REGION = REGIONES_EXPLORACION.flatMap(([k, l]) => [
+  sel(`region_${k}_estado`, `${l} — estado`, ['normal', 'alterado', 'no_explorado'], { opcionesLabels: { normal: 'Normal', alterado: 'Alterado', no_explorado: 'No explorado' } }),
+  campo(`region_${k}_desc`, `${l} — descripción / hallazgos`)
+]);
+
 const TIPOS = {
+  identificacion: {
+    seccion: 'Ficha de identificación', ambitos: ['medico', 'enfermeria', 'gerontologia', 'trabajo_social', 'psicologia', 'nutricion'],
+    label: 'Ficha de identificación y contexto social',
+    campos: [
+      cat('estado_civil', 'Estado civil', 'estado_civil', { otro: true }),
+      cat('escolaridad', 'Escolaridad', 'escolaridad', { otro: true }),
+      campo('ocupacion', 'Ocupación / actividad previa'),
+      cat('religion', 'Religión (opcional)', 'religion', { otro: true }),
+      cat('tipo_vivienda', 'Tipo de vivienda', 'tipo_vivienda', { otro: true }),
+      cat('convivencia', 'Convivencia', 'convivencia'),
+      campo('red_apoyo', 'Red de apoyo', 'textarea'),
+      campo('responsable', 'Responsable del paciente'),
+      cat('parentesco_responsable', 'Parentesco del responsable', 'parentesco', { otro: true }),
+      cat('tipo_cuidador', 'Tipo de cuidador', 'tipo_cuidador', { otro: true })
+    ]
+  },
   antecedente_heredofamiliar: {
     seccion: 'Antecedentes heredofamiliares', ambitos: ['medico'],
     label: 'Antecedente heredofamiliar',
-    campos: [campo('familiar', 'Familiar'), campo('relacion', 'Parentesco'), campo('padecimiento', 'Padecimiento'), campo('nota', 'Observaciones')]
+    campos: [
+      cat('padecimiento', 'Padecimiento', 'padecimiento_familiar', { otro: true }),
+      campo('familiar', 'Familiar que lo presenta'),
+      cat('relacion', 'Parentesco', 'parentesco', { otro: true }),
+      sel('presencia', 'Presencia del antecedente', ['presente', 'ausente', 'desconocido'], { opcionesLabels: { presente: 'Presente', ausente: 'Ausente', desconocido: 'Información desconocida' } }),
+      campo('nota', 'Observaciones')
+    ]
   },
   antecedente_patologico: {
     seccion: 'Antecedentes personales patológicos', ambitos: ['medico', 'enfermeria'],
     label: 'Antecedente patológico',
-    campos: [campo('padecimiento', 'Padecimiento'), campo('fecha_inicio', 'Fecha de inicio', 'date'), campo('tratamiento', 'Tratamiento'), campo('nota', 'Observaciones')]
+    campos: [
+      cat('padecimiento', 'Padecimiento', 'padecimiento', { otro: true }),
+      campo('fecha_diagnostico', 'Fecha de diagnóstico', 'date'),
+      campo('tratamiento', 'Tratamiento actual'),
+      sel('control', 'Control del padecimiento', ['controlado', 'parcialmente_controlado', 'sin_control', 'desconocido'], { opcionesLabels: { controlado: 'Controlado', parcialmente_controlado: 'Parcialmente controlado', sin_control: 'Sin control', desconocido: 'Desconocido' } }),
+      campo('nota', 'Observaciones')
+    ]
+  },
+  antecedente_alergias: {
+    seccion: 'Antecedentes personales patológicos', ambitos: ['medico', 'enfermeria'],
+    label: 'Alergias, cirugías y hospitalizaciones',
+    campos: [
+      campo('alergias', 'Alergias (medicamentos, alimentos, otros)', 'textarea'),
+      campo('cirugias', 'Cirugías', 'textarea'),
+      campo('hospitalizaciones', 'Hospitalizaciones', 'textarea')
+    ]
   },
   antecedente_no_patologico: {
     seccion: 'Antecedentes personales no patológicos', ambitos: ['medico', 'enfermeria'],
     label: 'Antecedente no patológico',
-    campos: [campo('habito', 'Hábito / antecedente'), campo('cantidad', 'Cantidad / frecuencia'), campo('tiempo', 'Tiempo de exposición'), campo('nota', 'Observaciones')]
+    campos: [
+      cat('habito', 'Hábito / área', 'habito_np'),
+      campo('descripcion', 'Descripción / frecuencia'),
+      campo('cantidad', 'Cantidad'),
+      campo('tiempo', 'Tiempo de exposición / antigüedad'),
+      campo('nota', 'Observaciones particulares')
+    ]
   },
   interrogatorio: {
     seccion: 'Interrogatorio y padecimiento actual', ambitos: ['medico'],
     label: 'Interrogatorio / padecimiento actual',
     campos: [campo('motivo', 'Motivo de consulta'), campo('enfermedad_actual', 'Enfermedad actual'), campo('antecedentes_padecimiento', 'Antecedentes del padecimiento'), campo('signos_sintomas', 'Signos y síntomas'), campo('tratamientos_previos', 'Tratamientos previos'), campo('alergias', 'Alergias'), campo('medicamentos_actuales', 'Medicamentos actuales'), campo('nota', 'Nota')]
   },
+  interrogatorio_aparato: {
+    seccion: 'Interrogatorio por aparatos y sistemas', ambitos: ['medico'],
+    label: 'Interrogatorio por aparato / sistema',
+    campos: [
+      sel('sistema', 'Sistema / aparato', SISTEMAS_APARATO),
+      sel('estado', 'Estado referido', ['sin_alteraciones', 'presenta_sintomas', 'no_interrogado', 'no_disponible'], { opcionesLabels: { sin_alteraciones: 'Sin alteraciones referidas', presenta_sintomas: 'Presenta síntomas', no_interrogado: 'No interrogado', no_disponible: 'Información no disponible' } }),
+      campo('sintomas', 'Síntomas referidos', 'textarea', { visibleSi: { k: 'estado', valor: 'presenta_sintomas' } }),
+      campo('descripcion', 'Otros hallazgos / observaciones')
+    ]
+  },
   exploracion: {
     seccion: 'Exploración física', ambitos: ['medico'],
-    label: 'Exploración física',
-    campos: [campo('general', 'Estado general'), campo(' cabeza/cuello', 'Cabeza y cuello'), campo('torax', 'Tórax'), campo('abdomen', 'Abdomen'), campo('extremidades', 'Extremidades'), campo('neurologica', 'Exploración neurológica'), campo('piel', 'Piel y mucosas'), campo('nota', 'Observaciones')]
+    label: 'Exploración física regional',
+    campos: [...CAMPOS_REGION, campo('nota', 'Observaciones generales')]
   },
   signos_vitales: {
-    seccion: 'Signos vitales', ambitos: ['medico', 'enfermeria'],
-    label: 'Signos vitales',
-    campos: [campo('presion_arterial', 'Presión arterial (mmHg)'), campo('frecuencia_cardiaca', 'Frec. cardíaca (lpm)', 'number'), campo('frecuencia_respiratoria', 'Frec. respiratoria (rpm)', 'number'), campo('temperatura', 'Temperatura (°C)', 'number'), campo('saturacion_o2', 'Saturación O2 (%)', 'number'), campo('glucosa', 'Glucosa capilar (mg/dL)', 'number'), campo('peso', 'Peso (kg)', 'number'), campo('talla', 'Talla (cm)', 'number'), campo('nota', 'Observaciones')]
+    seccion: 'Signos vitales y antropometría', ambitos: ['medico', 'enfermeria'],
+    label: 'Signos vitales y antropometría',
+    campos: [
+      campo('presion_arterial', 'Presión arterial (mmHg)'),
+      campo('frecuencia_cardiaca', 'Frec. cardíaca (lpm)', 'number'),
+      campo('frecuencia_respiratoria', 'Frec. respiratoria (rpm)', 'number'),
+      campo('temperatura', 'Temperatura (°C)', 'number'),
+      campo('saturacion_o2', 'Saturación O2 (%)', 'number'),
+      campo('glucosa', 'Glucosa capilar (mg/dL)', 'number'),
+      campo('peso', 'Peso (kg)', 'number'),
+      campo('talla', 'Talla (cm)', 'number'),
+      campo('imc', 'IMC (calculado)', 'number'),
+      campo('perimetro_abdominal', 'Perímetro abdominal (cm)', 'number'),
+      campo('nota', 'Observaciones')
+    ]
   },
   diagnostico: {
     seccion: 'Diagnósticos y problemas clínicos', ambitos: ['medico'],
     label: 'Diagnóstico / problema clínico',
-    campos: [campo('diagnostico', 'Diagnóstico'), campo('codigo_cie10', 'Código CIE-10'), campo('tipo', 'Tipo', 'select', { opciones: ['definitivo', 'presuntivo', 'probable'] }), campo('fecha', 'Fecha de diagnóstico', 'date'), campo('nota', 'Observaciones')]
+    campos: [
+      cat('diagnostico', 'Diagnóstico / problema', 'padecimiento', { otro: true }),
+      cat('tipo_diagnostico', 'Tipo de problema', 'tipo_diagnostico', { otro: true }),
+      campo('codigo_cie10', 'Código CIE-10'),
+      sel('tipo', 'Certeza diagnóstica', ['definitivo', 'presuntivo', 'probable'], { opcionesLabels: { definitivo: 'Definitivo', presuntivo: 'Presuntivo', probable: 'Probable' } }),
+      campo('fecha', 'Fecha de diagnóstico', 'date'),
+      campo('profesional_responsable', 'Profesional responsable'),
+      campo('nota', 'Observaciones')
+    ]
   },
   tratamiento: {
     seccion: 'Tratamientos e indicaciones', ambitos: TODOS_CLINICOS,
@@ -112,17 +207,218 @@ const TIPOS = {
 };
 
 // ---------- Instrumentos de valoración gerontológica ----------
+// Formas:
+//  - reactivos: preguntas con opciones puntuadas; el puntaje se calcula en
+//    servidor (suma de puntos de la opción elegida) y la interpretación sale
+//    de `rangos`. respuestas = { <k>: <valor de opción> }.
+//  - medida: una sola cifra numérica (p.ej. TUG en segundos).
+//  - libre: ítems de texto con puntaje capturado manualmente (MMSE/MoCA).
+const op = (v, texto, puntos) => ({ v, texto, puntos });
+const SI_NO = (puntosSi = 1) => [op('si', 'Sí', puntosSi), op('no', 'No', 0)];
+const PREG = (k, texto, opciones) => ({ k, texto, opciones });
+
 const INSTRUMENTOS = {
-  barthel: { label: 'Índice de Barthel (ABVD)', ambitos: ['medico', 'enfermeria', 'gerontologia'], items: ['Alimentación', 'Aseo personal', 'Vestido', 'Control de esfínteres', 'Uso del retrete', 'Transferencias', 'Deambulación', 'Subir escaleras'], nota: '0-6 dependencia severa, 7-11 moderada, 12-19 leve, 20-100 independiente' },
-  lawton: { label: 'Escala de Lawton (AIVD)', ambitos: ['medico', 'enfermeria', 'gerontologia', 'trabajo_social'], items: ['Uso del teléfono', 'Compras', 'Preparación de alimentos', 'Hogar', 'Lavado de ropa', 'Medios de transporte', 'Medicación', 'Manejo de dinero'], nota: '0-8 puntos; menor puntaje = mayor dependencia' },
-  mmse: { label: 'Evaluación cognitiva (MMSE)', ambitos: ['medico', 'psicologia', 'gerontologia'], items: ['Orientación temporal', 'Orientación espacial', 'Memoria inmediata', 'Atención y cálculo', 'Memoria diferida', 'Lenguaje', 'Praxis constructiva'], nota: '24-30 normal, 19-23 deterioro leve, 10-18 moderado, <10 severo' },
-  mna: { label: 'Valoración nutricional (MNA)', ambitos: ['medico', 'nutricion', 'gerontologia'], items: ['IMC', 'Pérdida de peso', 'Movilidad', 'Estrés agudo', 'Problemas neuropsicológicos', 'Índice de masa corporal', 'Circunferencia braquial'], nota: '24-30 estado nutricional normal, 17-23.5 riesgo, <17 desnutrición' },
-  gds: { label: 'Escala geriátrica de depresión (GDS)', ambitos: ['psicologia', 'medico', 'gerontologia'], items: ['Satisfacción vital', 'Abandono de actividades', 'Vacío existencial', 'Aburrimiento', 'Ánimo', 'Ansiedad', 'Alegría', 'Irritabilidad', 'Pensamientos de muerte'], nota: '0-5 normal, 6-10 leve, 11-15 moderada, 16-21 severa' },
-  tug: { label: 'Marcha y equilibrio (TUG)', ambitos: ['medico', 'enfermeria', 'gerontologia', 'reha'], items: ['Tiempo TUG (segundos)'], nota: '<10 s normal, 10-20 s riesgo moderado, >20 s alto riesgo de caídas' },
-  caidas: { label: 'Riesgo de caídas', ambitos: ['medico', 'enfermeria', 'gerontologia', 'reha'], items: ['Caídas en el último año', 'Miedo a caer', 'Uso de dispositivos de ayuda', 'Alteraciones de visión', 'Hipotensión ortostática', 'Medicamentos que aumentan riesgo'], nota: 'Mayor puntaje = mayor riesgo' },
-  red_apoyo: { label: 'Red de apoyo social', ambitos: ['medico', 'trabajo_social', 'gerontologia'], items: ['Convivencia', 'Visitas de familiares', 'Apoyo en actividades', 'Acceso a servicios comunitarios', 'Situación económica', 'Vivienda adecuada'], nota: 'Evalúa aislamiento y recursos disponibles' },
-  zarit: { label: 'Sobrecarga del cuidador (Zarit)', ambitos: ['gerontologia', 'trabajo_social', 'medico'], items: ['Estado de salud del cuidador', 'Estrés percibido', 'Tiempo dedicado', 'Impacto en vida social', 'Impacto económico'], nota: '<21 sin sobrecarga, 21-40 leve, 41-60 moderada, >60 severa' }
+  // Índice de Barthel — 10 actividades, 0-100 (versión estándar)
+  barthel: {
+    label: 'Índice de Barthel (ABVD)', ambitos: ['medico', 'enfermeria', 'gerontologia'],
+    reactivos: true,
+    preguntas: [
+      PREG('alimentacion', 'Alimentación', [op('total', 'Totalmente dependiente', 0), op('ayuda', 'Necesita ayuda', 5), op('ind', 'Independiente', 10)]),
+      PREG('bano', 'Baño', [op('dep', 'Dependiente', 0), op('ind', 'Independiente', 5)]),
+      PREG('aseo', 'Aseo personal', [op('ayuda', 'Necesita ayuda', 0), op('ind', 'Independiente', 5)]),
+      PREG('vestido', 'Vestido', [op('imposible', 'Imposible', 0), op('ayuda', 'Necesita ayuda', 5), op('ind', 'Independiente', 10)]),
+      PREG('deposit', 'Deposiciones', [op('incont', 'Incontinente', 0), op('ocasional', 'Ocasionalmente incont.', 5), op('continente', 'Continente', 10)]),
+      PREG('miccion', 'Micción', [op('incont', 'Incontinente', 0), op('ocasional', 'Ocasionalmente incont. o necesita ayuda', 5), op('continente', 'Continente', 10)]),
+      PREG('retrete', 'Uso del retrete', [op('dep', 'Dependiente', 0), op('ayuda', 'Necesita algo de ayuda', 5), op('ind', 'Independiente', 10)]),
+      PREG('transferencias', 'Transferencias (cama/silla)', [op('imposible', 'Imposible', 0), op('ayuda_mucha', 'Con ayuda importante', 5), op('ayuda_poca', 'Con ayuda leve', 10), op('ind', 'Independiente', 15)]),
+      PREG('deambulacion', 'Deambulación', [op('inmovil', 'Inmóvil', 0), op('silla', 'En silla de ruedas', 5), op('ayuda', 'Con ayuda de otra persona o andador', 10), op('ind', 'Independiente', 15)]),
+      PREG('escaleras', 'Subir escaleras', [op('imposible', 'Imposible', 0), op('ayuda', 'Necesita ayuda', 5), op('ind', 'Independiente', 10)])
+    ],
+    rangos: [
+      { min: 0, max: 20, texto: 'Dependencia severa' },
+      { min: 21, max: 60, texto: 'Dependencia moderada' },
+      { min: 61, max: 90, texto: 'Dependencia leve' },
+      { min: 91, max: 99, texto: 'Independencia muy leve' },
+      { min: 100, max: 100, texto: 'Independiente' }
+    ],
+    nota: 'Índice de Barthel: 0-100 puntos. Puntaje automático según las opciones elegidas.'
+  },
+  // Índice de Katz — 6 ABVD básicas, 1 punto c/u (0-6)
+  katz: {
+    label: 'Índice de Katz (ABVD básicas)', ambitos: ['medico', 'enfermeria', 'gerontologia'],
+    reactivos: true,
+    preguntas: [
+      PREG('bano', 'Baño', SI_NO()), PREG('vestido', 'Vestido', SI_NO()),
+      PREG('aseo', 'Aseo personal', SI_NO()), PREG('traslado', 'Traslado (cama/silla)', SI_NO()),
+      PREG('continencia', 'Continencia (micción y deposición)', SI_NO()), PREG('alimentacion', 'Alimentación', SI_NO())
+    ],
+    rangos: [
+      { min: 6, max: 6, texto: 'Independiente en todas las funciones' },
+      { min: 4, max: 5, texto: 'Dependencia moderada' },
+      { min: 0, max: 3, texto: 'Dependencia severa' }
+    ],
+    nota: 'Índice de Katz: cada función se puntúa 1 (independiente) o 0 (dependiente). Total 0-6.'
+  },
+  // Lawton y Brody — 8 AIVD, 1 punto c/u (0-8)
+  lawton: {
+    label: 'Escala de Lawton y Brody (AIVD)', ambitos: ['medico', 'enfermeria', 'gerontologia', 'trabajo_social'],
+    reactivos: true,
+    preguntas: [
+      PREG('telefono', 'Uso del teléfono', SI_NO()), PREG('compras', 'Compras', SI_NO()),
+      PREG('cocina', 'Preparación de alimentos', SI_NO()), PREG('hogar', 'Mantenimiento del hogar', SI_NO()),
+      PREG('lavanderia', 'Lavado de ropa', SI_NO()), PREG('transporte', 'Medios de transporte', SI_NO()),
+      PREG('medicacion', 'Manejo de medicación', SI_NO()), PREG('finanzas', 'Manejo del dinero', SI_NO())
+    ],
+    rangos: [
+      { min: 6, max: 8, texto: 'Independiente o dependencia leve' },
+      { min: 3, max: 5, texto: 'Dependencia moderada' },
+      { min: 0, max: 2, texto: 'Dependencia severa' }
+    ],
+    nota: 'Escala de Lawton y Brody: 8 actividades instrumentales, 1 punto c/u. Total 0-8.'
+  },
+  // GDS-15 — Escala geriátrica de depresión, 15 reactivos 0/1
+  gds: {
+    label: 'Escala geriátrica de depresión (GDS-15)', ambitos: ['psicologia', 'medico', 'gerontologia'],
+    reactivos: true,
+    preguntas: [
+      PREG('p1', '¿Está usted satisfecho/a con su vida?', [op('si', 'Sí', 0), op('no', 'No', 1)]),
+      PREG('p2', '¿Ha abandonado muchas actividades e intereses?', [op('si', 'Sí', 1), op('no', 'No', 0)]),
+      PREG('p3', '¿Siente que su vida está vacía?', [op('si', 'Sí', 1), op('no', 'No', 0)]),
+      PREG('p4', '¿Se aburre mucho?', [op('si', 'Sí', 1), op('no', 'No', 0)]),
+      PREG('p5', '¿Está usted de buen ánimo la mayor parte del tiempo?', [op('si', 'Sí', 0), op('no', 'No', 1)]),
+      PREG('p6', '¿Tiene miedo de que algo malo le suceda?', [op('si', 'Sí', 1), op('no', 'No', 0)]),
+      PREG('p7', '¿Se siente feliz la mayor parte del tiempo?', [op('si', 'Sí', 0), op('no', 'No', 1)]),
+      PREG('p8', '¿Se siente a menudo indefenso/a?', [op('si', 'Sí', 1), op('no', 'No', 0)]),
+      PREG('p9', '¿Prefiere quedarse en casa a salir y hacer cosas nuevas?', [op('si', 'Sí', 1), op('no', 'No', 0)]),
+      PREG('p10', '¿Cree que tiene más problemas con la memoria que la mayoría?', [op('si', 'Sí', 1), op('no', 'No', 0)]),
+      PREG('p11', '¿Cree que es una carga para sus familiares?', [op('si', 'Sí', 1), op('no', 'No', 0)]),
+      PREG('p12', '¿Siente que su vida ahora vale poco?', [op('si', 'Sí', 1), op('no', 'No', 0)]),
+      PREG('p13', '¿Se siente lleno/a de energía?', [op('si', 'Sí', 0), op('no', 'No', 1)]),
+      PREG('p14', '¿Siente que su situación no tiene salida?', [op('si', 'Sí', 1), op('no', 'No', 0)]),
+      PREG('p15', '¿Cree que la mayoría de la gente estaría mejor si usted estuviera muerto/a?', [op('si', 'Sí', 1), op('no', 'No', 0)])
+    ],
+    rangos: [
+      { min: 0, max: 5, texto: 'Normal' },
+      { min: 6, max: 10, texto: 'Depresión leve' },
+      { min: 11, max: 15, texto: 'Depresión moderada a severa' }
+    ],
+    nota: 'GDS-15: 15 reactivos, cada respuesta de riesgo suma 1 punto. Total 0-15.'
+  },
+  // MNA-SF — cribado nutricional, 6 reactivos, 0-14
+  mna: {
+    label: 'Cribado nutricional (MNA-SF)', ambitos: ['medico', 'nutricion', 'gerontologia'],
+    reactivos: true,
+    preguntas: [
+      PREG('ingesta', '¿Ha disminuido la ingesta alimentaria en los últimos 3 meses?', [op('grave', 'Disminución grave', 0), op('moderada', 'Disminución moderada', 1), op('no', 'No', 2)]),
+      PREG('peso', '¿Pérdida de peso en los últimos 3 meses?', [op('mas3', 'Más de 3 kg', 0), op('no_sabe', 'No lo sabe', 1), op('1a3', 'Entre 1 y 3 kg', 2), op('no', 'No', 3)]),
+      PREG('movilidad', 'Movilidad', [op('cama', 'Postrado en cama o silla', 0), op('sale', 'Puede levantarse pero no sale', 1), op('sale_pleno', 'Sale a la calle', 2)]),
+      PREG('estres', '¿Enfermedad aguda o estrés psicológico en los últimos 3 meses?', [op('si', 'Sí', 0), op('no', 'No', 2)]),
+      PREG('neuro', 'Problemas neuropsicológicos', [op('grave', 'Demencia o depresión grave', 0), op('leve', 'Demencia leve', 1), op('no', 'Ninguno', 2)]),
+      PREG('imc', 'IMC o circunferencia de pantorrilla', [op('imc_bajo', 'IMC < 19', 0), op('imc_19_21', 'IMC 19 a <21', 1), op('imc_21_23', 'IMC 21 a <23', 2), op('imc_alto', 'IMC ≥ 23 (o pantorrilla ≥ 31 cm)', 3)])
+    ],
+    rangos: [
+      { min: 12, max: 14, texto: 'Estado nutricional normal' },
+      { min: 8, max: 11, texto: 'Riesgo de desnutrición' },
+      { min: 0, max: 7, texto: 'Desnutrición' }
+    ],
+    nota: 'MNA-SF: 6 reactivos, total 0-14. 12-14 normal, 8-11 riesgo, 0-7 desnutrición. Si puntaje ≤ 11 se recomienda la evaluación completa MNA.'
+  },
+  // TUG — medida única en segundos
+  tug: {
+    label: 'Marcha y equilibrio (TUG)', ambitos: ['medico', 'enfermeria', 'gerontologia', 'reha'],
+    medida: { k: 'segundos', label: 'Tiempo TUG (segundos)', unidad: 's' },
+    rangos: [
+      { min: 0, max: 10, texto: 'Normal' },
+      { min: 10.1, max: 20, texto: 'Riesgo moderado de caídas' },
+      { min: 20.1, max: 999, texto: 'Alto riesgo de caídas' }
+    ],
+    nota: 'Timed Up and Go: cronometrar el tiempo total. <10 s normal, 10-20 s riesgo moderado, >20 s alto riesgo.'
+  },
+  // Riesgo de caídas — cribado sí/no
+  caidas: {
+    label: 'Riesgo de caídas (cribado)', ambitos: ['medico', 'enfermeria', 'gerontologia', 'reha'],
+    reactivos: true,
+    preguntas: [
+      PREG('caidas_ano', '¿Se ha caído en el último año?', SI_NO()),
+      PREG('miedo', '¿Tiene miedo a caer?', SI_NO()),
+      PREG('dispositivos', '¿Usa dispositivos de ayuda para caminar?', SI_NO()),
+      PREG('vision', '¿Alteraciones de la visión?', SI_NO()),
+      PREG('ortostatica', '¿Hipotensión ortostática?', SI_NO()),
+      PREG('medicamentos', '¿Toma medicamentos que aumentan el riesgo de caídas?', SI_NO())
+    ],
+    nota: 'Cada "Sí" suma 1 punto. Puntaje más alto = mayor riesgo; ≥2 "Sí" justifica valoración de riesgo.'
+  },
+  // Red de apoyo social — cribado sí/no
+  red_apoyo: {
+    label: 'Red de apoyo social (cribado)', ambitos: ['medico', 'trabajo_social', 'gerontologia'],
+    reactivos: true,
+    preguntas: [
+      PREG('convive', '¿Convive con familiares o acompañante?', SI_NO()),
+      PREG('visitas', '¿Recibe visitas de familiares o amigos?', SI_NO()),
+      PREG('apoyo_act', '¿Tiene apoyo para actividades de la vida diaria?', SI_NO()),
+      PREG('servicios', '¿Acceso a servicios comunitarios o de salud?', SI_NO()),
+      PREG('economico', '¿Situación económica suficiente?', SI_NO()),
+      PREG('vivienda', '¿Vivienda adecuada y segura?', SI_NO())
+    ],
+    nota: 'Cada "Sí" suma 1 punto (0-6). Menor puntaje = menor red de apoyo.'
+  },
+  // Sobrecarga del cuidador — cribado
+  zarit: {
+    label: 'Sobrecarga del cuidador (cribado)', ambitos: ['gerontologia', 'trabajo_social', 'medico'],
+    reactivos: true,
+    preguntas: [
+      PREG('salud', '¿El cuidado afecta su estado de salud?', SI_NO()),
+      PREG('estres', '¿Percibe estrés por el cuidado?', SI_NO()),
+      PREG('tiempo', '¿Dedica muchas horas al cuidado?', SI_NO()),
+      PREG('vida_social', '¿El cuidado limita su vida social?', SI_NO()),
+      PREG('economico', '¿El cuidado genera impacto económico?', SI_NO())
+    ],
+    nota: 'Cribado de sobrecarga: cada "Sí" suma 1 (0-5). Para evaluación completa usar Zarit-22/29.'
+  },
+  // Escalas largas: puntaje capturado manualmente (reactivos completos no incluidos)
+  mmse: {
+    label: 'Evaluación cognitiva (MMSE)', ambitos: ['medico', 'psicologia', 'gerontologia'],
+    items: ['Orientación temporal', 'Orientación espacial', 'Memoria inmediata', 'Atención y cálculo', 'Memoria diferida', 'Lenguaje', 'Praxis constructiva'],
+    nota: 'MMSE completo: 30 reactivos. Registre el puntaje total manualmente. 24-30 normal, 19-23 deterioro leve, 10-18 moderado, <10 severo.'
+  },
+  moaca: {
+    label: 'Evaluación cognitiva (MoCA)', ambitos: ['medico', 'psicologia', 'gerontologia'],
+    items: ['Visuoespacial/ejecutiva', 'Denominación', 'Atención', 'Lenguaje', 'Abstracción', 'Memoria diferida', 'Orientación'],
+    nota: 'MoCA completo: 30 puntos (1 punto de bonificación si ≤12 años de escolaridad). Registre el puntaje total manualmente. <26 sugiere deterioro cognitivo.'
+  },
+  pfeiffer: {
+    label: 'Cuestionario de Pfeiffer (SPMSQ)', ambitos: ['medico', 'psicologia', 'gerontologia'],
+    items: ['Fecha actual', 'Día de la semana', 'Mes', 'Año', 'Nombre del lugar', 'Reconocimiento de 2 objetos', 'Recuerdo de 3 palabras', 'Restas seriadas', 'Inversión de dígitos', 'Lectura y orden'],
+    nota: 'Pfeiffer: 10 reactivos, cuenta los errores (0-10). Ajustar por escolaridad: 0-1 errores normal (alta escolaridad), 0-2 (media), 0-3 (baja).'
+  }
 };
+
+// Puntaje automático de instrumentos con reactivos
+function puntajeDe(instrumento, respuestas) {
+  const meta = INSTRUMENTOS[instrumento];
+  if (!meta?.reactivos || !respuestas || typeof respuestas !== 'object') return null;
+  let total = 0, contestadas = 0;
+  for (const p of meta.preguntas) {
+    const v = respuestas[p.k];
+    if (v == null || v === '') continue;
+    contestadas++;
+    const o = p.opciones.find((x) => String(x.v) === String(v));
+    if (o) total += Number(o.puntos) || 0;
+  }
+  return contestadas ? total : null;
+}
+function interpretacionDe(instrumento, puntaje) {
+  const meta = INSTRUMENTOS[instrumento];
+  if (puntaje == null || !meta?.rangos) return null;
+  const r = meta.rangos.find((x) => puntaje >= x.min && puntaje <= x.max);
+  return r ? r.texto : null;
+}
+function medidaDe(instrumento, respuestas) {
+  const meta = INSTRUMENTOS[instrumento];
+  if (!meta?.medida || !respuestas) return null;
+  const n = Number(respuestas[meta.medida.k]);
+  return isNaN(n) ? null : n;
+}
 
 const TIPOS_DOCUMENTO = ['historia_clinica', 'expediente_completo', 'nota_evolucion', 'valoracion_gero', 'plan_atencion', 'resumen_clinico', 'reporte_seguimiento'];
 
@@ -240,9 +536,23 @@ export function registerEceRoutes(app, { supabase, supabaseAuth, requireUser, is
     const def = TIPOS[tipo];
     const out = {};
     for (const c of def.campos) {
+      // Campos condicionales: si no se cumplen, no se guardan
+      if (c.visibleSi && String(body?.[c.visibleSi.k] ?? '') !== String(c.visibleSi.valor)) continue;
       const v = body?.[c.k];
       if (v == null || v === '') continue;
-      out[c.k] = c.tipo === 'number' ? Number(v) : String(v).slice(0, c.tipo === 'textarea' ? 8000 : 2000);
+      if (c.tipo === 'number') { const n = Number(v); if (!isNaN(n)) out[c.k] = n; continue; }
+      if (c.tipo === 'bool') { out[c.k] = v === true || v === 'true' || v === 'si' || v === 'sí' || v === 1 || v === '1'; continue; }
+      if (c.tipo === 'multiselect') {
+        const arr = (Array.isArray(v) ? v : [v]).map((x) => String(x).slice(0, 300)).filter(Boolean).slice(0, 50);
+        if (arr.length) out[c.k] = arr;
+        continue;
+      }
+      out[c.k] = String(v).slice(0, c.tipo === 'textarea' ? 8000 : 2000);
+      // Campos con opción "Otro": guardar la especificación en <k>_otro
+      if (c.otro) {
+        const o = body?.[`${c.k}_otro`];
+        if (o != null && String(o).trim()) out[`${c.k}_otro`] = String(o).slice(0, 500);
+      }
     }
     return out;
   };
@@ -577,13 +887,19 @@ export function registerEceRoutes(app, { supabase, supabaseAuth, requireUser, is
       if (!(await puedeLeerEce(req, paciente_id))) return denegar(req, res, 'valoracion', { paciente_id });
       if (!instrumentosPermitidos(req, instrumento)) return denegar(req, res, 'valoracion', { paciente_id }, `Su disciplina no puede aplicar "${INSTRUMENTOS[instrumento].label}"`);
       const expediente = await asegurarExpediente(paciente_id, req);
+      const respLimpias = respuestas && typeof respuestas === 'object' ? respuestas : {};
+      // Puntaje e interpretación automáticos para instrumentos con reactivos/medida
+      const autoPuntaje = puntajeDe(instrumento, respLimpias) ?? medidaDe(instrumento, respLimpias);
+      const puntajeFinal = autoPuntaje != null ? autoPuntaje : (puntaje != null ? Number(puntaje) : null);
+      const interpAuto = interpretacionDe(instrumento, puntajeFinal);
+      const interpFinal = interpretacion ? String(interpretacion).slice(0, 2000) : interpAuto;
       const { data, error } = await supabase.from('ece_valoraciones').insert({
         expediente_id: expediente.id, paciente_id, instrumento,
         nombre: nombre ? String(nombre).slice(0, 200) : INSTRUMENTOS[instrumento].label,
         fecha: fecha || new Date().toISOString().slice(0, 10),
-        respuestas: respuestas && typeof respuestas === 'object' ? respuestas : {},
-        puntaje: puntaje != null ? Number(puntaje) : null,
-        interpretacion: interpretacion ? String(interpretacion).slice(0, 2000) : null,
+        respuestas: respLimpias,
+        puntaje: puntajeFinal,
+        interpretacion: interpFinal,
         notas: notas ? String(notas).slice(0, 2000) : null,
         evaluador_id: req.user.id, evaluador_nombre: req.user?.perfil?.nombre || req.user.email,
         disciplina: req.user?.perfil?.especialidad || req.user?.perfil?.profesion || null,
@@ -603,7 +919,16 @@ export function registerEceRoutes(app, { supabase, supabaseAuth, requireUser, is
       if (!esAdmin(req) && val.evaluador_id !== req.user.id) return denegar(req, res, 'modificacion', { paciente_id: val.paciente_id });
       const update = {};
       for (const f of ['nombre', 'fecha', 'puntaje', 'interpretacion', 'notas']) if (req.body[f] != null) update[f] = req.body[f];
-      if (req.body.respuestas != null && typeof req.body.respuestas === 'object') update.respuestas = req.body.respuestas;
+      if (req.body.respuestas != null && typeof req.body.respuestas === 'object') {
+        update.respuestas = req.body.respuestas;
+        // Recalcular puntaje/interpretación automáticos si el instrumento lo permite
+        const autoPuntaje = puntajeDe(val.instrumento, req.body.respuestas) ?? medidaDe(val.instrumento, req.body.respuestas);
+        if (autoPuntaje != null) {
+          update.puntaje = autoPuntaje;
+          const interp = interpretacionDe(val.instrumento, autoPuntaje);
+          if (interp && update.interpretacion == null) update.interpretacion = interp;
+        }
+      }
       if (!Object.keys(update).length) return res.status(400).json({ error: 'Nada que actualizar' });
       const { data, error } = await supabase.from('ece_valoraciones').update(update).eq('id', val.id).select().single();
       if (error) throw error;
