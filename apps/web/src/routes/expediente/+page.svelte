@@ -3,6 +3,7 @@
  import { api, getToken, setToken } from '$lib/api';
  import Valoraciones from '$lib/Valoraciones.svelte';
  import PlanAtencion from '$lib/PlanAtencion.svelte';
+ import Medicamentos from '$lib/Medicamentos.svelte';
 
  let perfil = $state(null);
  let loading = $state(true);
@@ -191,6 +192,7 @@
    <button class:active={tab === 'evolucion'} onclick={() => irTab('evolucion')}>Evolución ({exp.notas.length})</button>
    <button class:active={tab === 'valoracion'} onclick={() => irTab('valoracion')}>Valoración</button>
    <button class:active={tab === 'plan'} onclick={() => irTab('plan')}>Plan de atención</button>
+   <button class:active={tab === 'medicamentos'} onclick={() => irTab('medicamentos')}>Medicamentos</button>
    {#if esAdmin}<button class:active={tab === 'cobros'} onclick={() => irTab('cobros')}>Cobros</button>{/if}
    {#if esAdmin}<button class:active={tab === 'auditoria'} onclick={() => irTab('auditoria')}>Auditoría ({(exp.auditoria || []).length})</button>{/if}
   </div>
@@ -265,6 +267,14 @@
   {#if DISCIPLINAS.length}
    <p class="muted small">Disciplinas del equipo: {DISCIPLINAS.join(' · ')}</p>
   {/if}
+ </section>
+ {/if}
+
+ {#if tab === 'medicamentos'}
+ <section class="card">
+  <h3>Medicamentos</h3>
+  <p class="muted small">Tratamiento farmacológico del paciente. {['admin', 'staff', 'coordinador'].includes(perfil?.rol) ? 'Puedes registrar, editar y suspender medicamentos.' : 'Consulta de solo lectura.'}</p>
+  <Medicamentos pacienteId={exp.paciente.id} puedeEditar={['admin', 'staff', 'coordinador'].includes(perfil?.rol)} />
  </section>
  {/if}
 

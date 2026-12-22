@@ -4907,6 +4907,77 @@ app.delete('/api/valoraciones/:id', requireUser, async (req, res) => {
   } catch (e) { res.status(500).json({ error: 'Error al eliminar' }); }
 });
 
+// ---- Medicamentos del paciente ----
+const puedeEscribirMedicamentos = (req) => isAdmin(req) || ['staff', 'coordinador'].includes(req.user?.perfil?.rol);
+
+app.get('/api/pacientes/:id/medicamentos', requireUser, async (req, res) => {
+  try {
+    const { data: p } = await supabase.from('pacientes').select('id').eq('id', req.params.id).maybeSingle();
+    if (!p) return res.status(404).json({ error: 'Paciente no encontrado' });
+    if (!(await puedeAtenderPaciente(req, p.id))) return res.status(403).json({ error: 'Sin permiso' });
+    const { data, error } = await supabase.from('paciente_medicamentos')
+      .select('*').eq('paciente_id', p.id).order('activo', { ascending: false }).order('created_at', { ascending: false }).limit(200);
+    if (error) throw error;
+    res.json({ medicamentos: data || [] });
+  } catch (e) { res.status(500).json({ error: 'Error al obtener medicamentos' }); }
+});
+
+app.post('/api/pacientes/:id/medicamentos', requireUser, async (req, res) => {
+  try {
+    if (!puedeEscribirMedicamentos(req)) return res.status(403).json({ error: 'Solo el equipo clínico o el directivo puede registrar medicamentos' });
+    const { data: p } = await supabase.from('pacientes').select('id, nombre, apellido').eq('id', req.params.id).maybeSingle();
+    if (!p) return res.status(404).json({ error: 'Paciente no encontrado' });
+    const { nombre, dosis, frecuencia, via, horario, indicaciones, fecha_inicio, fecha_fin } = req.body || {};
+    if (!nombre?.trim()) return res.status(400).json({ error: 'El nombre del medicamento es requerido' });
+    const { data: prof } = await supabase.from('perfiles').select('nombre, profesion, especialidad').eq('id', req.user.id).maybeSingle();
+    const { data, error } = await supabase.from('paciente_medicamentos').insert({
+      paciente_id: p.id,
+      nombre: String(nombre).trim().slice(0, 200),
+      dosis: dosis ? String(dosis).slice(0, 120) : null,
+      frecuencia: frecuencia ? String(frecuencia).slice(0, 120) : null,
+      via: via ? String(via).slice(0, 60) : null,
+      horario: horario ? String(horario).slice(0, 200) : null,
+      indicaciones: indicaciones ? String(indicaciones).slice(0, 1000) : null,
+      fecha_inicio: fecha_inicio || null,
+      fecha_fin: fecha_fin || null,
+      registrado_por: req.user.id,
+      registrado_por_nombre: prof?.nombre || req.user.email
+    }).select().single();
+    if (error) throw error;
+    await auditarExpediente(p.id, null, req.user.email, 'medicamento_registrado', { medicamento: data.nombre });
+    res.status(201).json({ medicamento: data });
+  } catch (e) { console.error('POST medicamentos:', e); res.status(500).json({ error: 'Error al guardar medicamento' }); }
+});
+
+app.patch('/api/medicamentos/:id', requireUser, async (req, res) => {
+  try {
+    if (!puedeEscribirMedicamentos(req)) return res.status(403).json({ error: 'Sin permiso' });
+    const { data: m } = await supabase.from('paciente_medicamentos').select('*').eq('id', req.params.id).maybeSingle();
+    if (!m) return res.status(404).json({ error: 'Medicamento no encontrado' });
+    const campos = ['nombre', 'dosis', 'frecuencia', 'via', 'horario', 'indicaciones', 'fecha_inicio', 'fecha_fin'];
+    const update = {};
+    for (const c of campos) if (req.body[c] !== undefined) update[c] = req.body[c] == null ? null : String(req.body[c]).slice(0, 1000);
+    if (req.body.activo !== undefined) update.activo = !!req.body.activo;
+    if (!Object.keys(update).length) return res.status(400).json({ error: 'Nada que actualizar' });
+    const { data, error } = await supabase.from('paciente_medicamentos').update(update).eq('id', m.id).select().single();
+    if (error) throw error;
+    await auditarExpediente(m.paciente_id, null, req.user.email, 'medicamento_actualizado', { medicamento: data.nombre });
+    res.json({ medicamento: data });
+  } catch (e) { res.status(500).json({ error: 'Error al actualizar' }); }
+});
+
+app.delete('/api/medicamentos/:id', requireUser, async (req, res) => {
+  try {
+    if (!puedeEscribirMedicamentos(req)) return res.status(403).json({ error: 'Sin permiso' });
+    const { data: m } = await supabase.from('paciente_medicamentos').select('*').eq('id', req.params.id).maybeSingle();
+    if (!m) return res.status(404).json({ error: 'Medicamento no encontrado' });
+    const { error } = await supabase.from('paciente_medicamentos').delete().eq('id', m.id);
+    if (error) throw error;
+    await auditarExpediente(m.paciente_id, null, req.user.email, 'medicamento_eliminado', { medicamento: m.nombre });
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: 'Error al eliminar' }); }
+});
+
 // Mensaje del familiar a la administración → notificación al directivo
 app.post('/api/mensajes', requireUser, async (req, res) => {
   try {
