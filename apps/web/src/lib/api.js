@@ -92,6 +92,8 @@ export const api = {
     request(`/api/visitas/${id}/ping`, { method: 'POST', body: JSON.stringify({ lat, lng, trabajador_estado }) }),
   historial: (params = '') => request(`/api/visitas/historial${params}`),
   solicitarReprogramacion: (id, body) => request(`/api/visitas/${id}/solicitar-reprogramacion`, { method: 'POST', body: JSON.stringify(body) }),
+  programarIntervencion: (body) => request('/api/visitas/desde-plan', { method: 'POST', body: JSON.stringify(body) }),
+  editarSerieVisitas: (serieId, body) => request(`/api/visitas/serie/${serieId}`, { method: 'PATCH', body: JSON.stringify(body) }),
   exportarVisitas: (params = '') => requestBlob(`/api/visitas/export${params}`),
   dashboard: () => request('/api/dashboard'),
   notificaciones: (noLeidas) => request(`/api/notificaciones${noLeidas ? '?no_leidas=1' : ''}`),

@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '$lib/api.js';
 
-  let { pacienteId, pacienteNombre = '', planes = [], perfil = null, onGuardado = null } = $props();
+  let { pacienteId, pacienteNombre = '', paciente = null, planes = [], perfil = null, onGuardado = null } = $props();
 
   const puedeEditar = $derived(perfil?.rol === 'admin' || perfil?.rol === 'staff' || perfil?.rol === 'coordinador');
   const esAdmin = $derived(perfil?.rol === 'admin');
@@ -58,6 +58,66 @@
   let sugerencias = $state([]);    // [{area, nombre}]
   let catAdmin = $state(false);
   let nuevoCat = $state({ area: AREAS[0], nombre: '' });
+
+  // Programación en agenda
+  let progModal = $state(null);       // intervención seleccionada
+  let progForm = $state(null);
+  let progEnviando = $state(false);
+  let progResultado = $state('');
+  let familiaresPac = $state([]);
+
+  const FRECUENCIAS_AGENDA = [['unica', 'Única'], ['diaria', 'Diaria'], ['semanal', 'Semanal'], ['quincenal', 'Quincenal'], ['mensual', 'Mensual']];
+  const MODALIDADES = [['domicilio', 'Domicilio'], ['agencia', 'Agencia'], ['virtual', 'Virtual']];
+  const DIAS_SEMANA = [['1', 'Lun'], ['2', 'Mar'], ['3', 'Mié'], ['4', 'Jue'], ['5', 'Vie'], ['6', 'Sáb'], ['0', 'Dom']];
+
+  function abrirProgramacion(inv) {
+    progModal = inv;
+    progResultado = '';
+    progForm = {
+      fecha: new Date().toISOString().slice(0, 10),
+      hora_inicio: '10:00', hora_fin: '',
+      modalidad: 'domicilio',
+      trabajador_id: inv.responsable_id || '',
+      frecuencia: 'unica', dias: [], hasta: '',
+      duracion_min: inv.duracion_min || 45,
+      observaciones: inv.observaciones || ''
+    };
+    if (!familiaresPac.length) {
+      api.vinculos().then(async (r) => {
+        const vs = (r.vinculos || []).filter((v) => v.paciente_id === pacienteId && v.activo);
+        if (!vs.length) return;
+        const ps = await api.perfiles().catch(() => ({ perfiles: [] }));
+        familiaresPac = vs.map((v) => (ps.perfiles || []).find((p) => p.id === v.familiar_id)).filter(Boolean);
+      }).catch(() => {});
+    }
+  }
+
+  function toggleDiaProg(d) {
+    const s = new Set(progForm.dias);
+    s.has(d) ? s.delete(d) : s.add(d);
+    progForm.dias = [...s];
+  }
+
+  async function confirmarProgramacion() {
+    if (!progForm || progEnviando) return;
+    progEnviando = true; progResultado = '';
+    try {
+      const planVig = planSel?.id ? planSel : (planVigente || null);
+      const r = await api.programarIntervencion({
+        paciente_id: pacienteId,
+        plan_id: planVig?.id || null,
+        intervencion_key: progModal.key || progModal.catalogo_id || null,
+        intervencion: progModal,
+        programacion: { ...progForm, serie_id: progModal.programacion?.serie_id || undefined }
+      });
+      progResultado = `Programado: ${r.creadas} visita(s) creada(s)${r.omitidas?.length ? `, ${r.omitidas.length} omitida(s) (${[...new Set(r.omitidas.map((o) => o.motivo))].join(', ')})` : ''}`;
+      progModal.estado = 'programada';
+      progModal.programacion = { serie_id: r.serie_id, proxima: r.visitas?.[0]?.fecha, total: r.creadas };
+      trabajando = true;
+      setTimeout(() => { progModal = null; progResultado = ''; }, 1800);
+    } catch (e) { progResultado = 'Error: ' + e.message; }
+    finally { progEnviando = false; }
+  }
 
   const planVigente = $derived((planes || []).find((p) => p.estado === 'vigente') || (planes || [])[0] || null);
 
@@ -200,7 +260,7 @@
         titulo: planSel.titulo || 'Plan individualizado de atención',
         estado: planSel.estado || 'vigente',
         objetivos: (planSel.objetivos || []).filter((o) => o.descripcion?.trim()),
-        intervenciones: seleccionadas.map(({ key, ...rest }) => rest),
+        intervenciones: seleccionadas,
         valoracion: planSel.valoracion || {},
         evaluacion: planSel.evaluacion || {}
       };
@@ -436,9 +496,15 @@
               {#if inv.personalizada}<span class="chip">personalizada</span>{/if}
               <span class="chip pri-{inv.prioridad}">{inv.prioridad}</span>
               <span class="chip estado-{inv.estado}">{inv.estado.replace(/_/g, ' ')}</span>
+              {#if puedeEditar && inv.estado !== 'finalizada' && inv.estado !== 'suspendida'}
+                <button type="button" class="mini ok" onclick={() => abrirProgramacion(inv)}>Programar en agenda</button>
+              {/if}
               {#if puedeEditar}<button type="button" class="mini danger" onclick={() => quitarIntervencion(inv)}>Quitar</button>{/if}
             </div>
             <p class="muted small">{inv.area}</p>
+            {#if inv.programacion?.total}
+              <p class="muted small prog-line">Agenda: {inv.programacion.total} sesión(es) programada(s){inv.programacion.proxima ? ' · próxima: ' + inv.programacion.proxima : ''}</p>
+            {/if}
             <div class="grid-det">
               <label class="campo"><span>Frecuencia</span>
                 <select bind:value={inv.frecuencia} disabled={!puedeEditar} onchange={() => (trabajando = true)}>
@@ -544,6 +610,73 @@
   {/if}
 </div>
 
+<!-- Modal: programar intervención en agenda -->
+{#if progModal && progForm}
+  <div class="overlay" onclick={() => (progModal = null)}></div>
+  <div class="modal">
+    <div class="m-head"><b>Programar en agenda</b><button class="x" onclick={() => (progModal = null)}>✕</button></div>
+
+    <div class="prog-grid">
+      <section class="prog-col">
+        <h4>Paciente</h4>
+        <p class="small"><b>{pacienteNombre || '—'}</b></p>
+        {#if paciente?.direccion}<p class="muted small">{paciente.direccion}</p>{/if}
+        {#if paciente?.telefono}<p class="muted small">Tel: {paciente.telefono}</p>{/if}
+        {#if paciente?.contacto_emergencia}<p class="muted small">Emergencia: {paciente.contacto_emergencia}</p>{/if}
+        {#if familiaresPac.length}
+          <p class="muted small">Familiar: {familiaresPac.map((f) => f.nombre || f.email).join(', ')}</p>
+        {/if}
+        {#if paciente?.foto_path}<img class="pac-foto" src={paciente.foto_path} alt="" />{/if}
+      </section>
+      <section class="prog-col">
+        <h4>Intervención</h4>
+        <p class="small"><b>{progModal.accion}</b></p>
+        <p class="muted small">{progModal.area}</p>
+        {#if progModal.objetivos?.general}<p class="muted small">Objetivo: {progModal.objetivos.general}</p>{/if}
+        {#if progModal.objetivos?.actividad}<p class="muted small">Actividad: {progModal.objetivos.actividad}</p>{/if}
+        <p class="muted small">Duración: {progModal.duracion_min || 45} min{progModal.prioridad === 'alta' ? ' · Prioritaria' : ''}</p>
+      </section>
+    </div>
+
+    <h4>Programación</h4>
+    <div class="grid-det">
+      <label class="campo"><span>Fecha inicial *</span><input type="date" bind:value={progForm.fecha} min={new Date().toISOString().slice(0, 10)} /></label>
+      <label class="campo"><span>Hora inicio *</span><input type="time" bind:value={progForm.hora_inicio} /></label>
+      <label class="campo"><span>Hora fin</span><input type="time" bind:value={progForm.hora_fin} /></label>
+      <label class="campo"><span>Modalidad</span>
+        <select bind:value={progForm.modalidad}>{#each MODALIDADES as [v, t]}<option value={v}>{t}</option>{/each}</select></label>
+      <label class="campo"><span>Profesional responsable</span>
+        <select bind:value={progForm.trabajador_id}>
+          <option value="">Sin asignar</option>
+          {#each equipo as t (t.id)}<option value={t.id}>{t.nombre || t.email}{t.profesion ? ' — ' + t.profesion : ''}</option>{/each}
+        </select></label>
+      <label class="campo"><span>Frecuencia</span>
+        <select bind:value={progForm.frecuencia} onchange={() => { if (progForm.frecuencia !== 'semanal') progForm.dias = []; }}>{#each FRECUENCIAS_AGENDA as [v, t]}<option value={v}>{t}</option>{/each}</select></label>
+      {#if progForm.frecuencia !== 'unica'}
+        <label class="campo"><span>Hasta (fecha fin)</span><input type="date" bind:value={progForm.hasta} /></label>
+      {/if}
+      {#if progForm.frecuencia === 'semanal'}
+        <div class="campo"><span>Días de la semana (vacío = mismo día semanal)</span>
+          <div class="dias-chk">
+            {#each DIAS_SEMANA as [d, lbl]}
+              <button type="button" class="mini" class:activa={progForm.dias.includes(Number(d))} onclick={() => toggleDiaProg(Number(d))}>{lbl}</button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+      <label class="campo span2"><span>Observaciones / indicaciones</span><textarea rows="2" bind:value={progForm.observaciones}></textarea></label>
+    </div>
+
+    {#if progResultado}<p class="{progResultado.startsWith('Error') ? 'error' : 'ok'}">{progResultado}</p>{/if}
+    <div class="acciones-finales">
+      <button class="mini" disabled={progEnviando || !progForm.fecha || !progForm.hora_inicio} onclick={confirmarProgramacion}>
+        {progEnviando ? 'Programando…' : progForm.frecuencia === 'unica' ? 'Programar visita' : 'Programar serie de visitas'}
+      </button>
+      <button class="mini ghost" onclick={() => (progModal = null)}>Cancelar</button>
+    </div>
+  </div>
+{/if}
+
 {#if esAdmin}
   <details class="seccion cat-admin">
     <summary>Administrar catálogo de intervenciones</summary>
@@ -615,6 +748,18 @@
   .seg-row { display: grid; grid-template-columns: 130px 1fr 1fr 1fr 1fr 1fr auto; gap: .35rem; margin-bottom: .35rem; }
   .seg-row input { padding: .3rem .45rem; border: 1px solid oklch(0.88 0.02 85); border-radius: 7px; font: inherit; font-size: .78rem; min-width: 0; }
   .acciones-finales { display: flex; align-items: center; gap: .8rem; padding: .4rem 0; }
+  .overlay { position: fixed; inset: 0; background: rgba(4,24,43,.5); z-index: 90; }
+  .modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(720px, 94vw); max-height: 88vh; overflow-y: auto; background: #fff; border-radius: 14px; padding: 1.2rem 1.4rem; z-index: 95; box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+  .m-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: .8rem; }
+  .m-head b { font-size: 1.05rem; }
+  .x { border: none; background: none; font-size: 1.1rem; cursor: pointer; color: #666; }
+  .prog-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; margin-bottom: .8rem; }
+  .prog-col { background: oklch(0.98 0.008 85); border-radius: 10px; padding: .7rem .9rem; }
+  .prog-col h4, .modal h4 { margin: 0 0 .4rem; font-size: .85rem; text-transform: uppercase; letter-spacing: .05em; color: oklch(0.4 0.05 225); }
+  .pac-foto { width: 100%; max-width: 140px; border-radius: 10px; margin-top: .5rem; display: block; }
+  .dias-chk { display: flex; gap: .3rem; flex-wrap: wrap; }
+  .mini.activa { background: oklch(0.42 0.068 218); color: #f2eee2; border-color: transparent; }
+  .prog-line { color: oklch(0.42 0.068 218); }
   .cat-admin { margin-top: .8rem; }
   .row-form { display: flex; gap: .5rem; margin: .6rem 0; flex-wrap: wrap; }
   .row-form select, .row-form input { padding: .4rem .6rem; border: 1px solid oklch(0.86 0.02 85); border-radius: 8px; font: inherit; }

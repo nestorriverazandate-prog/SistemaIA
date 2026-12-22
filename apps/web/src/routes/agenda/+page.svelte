@@ -83,6 +83,24 @@
   } finally { programando = false; }
  }
 
+ async function editarSerie(v) {
+  const fecha = prompt('Nueva fecha para TODAS las visitas futuras de la serie (AAAA-MM-DD):', v.fecha);
+  if (fecha === null) return;
+  const hora = prompt('Nueva hora (HH:MM, vacío = sin cambio):', v.hora_programada || '');
+  if (hora === null) return;
+  try {
+   await api.editarSerieVisitas(v.serie_id, { fecha: fecha || undefined, hora_programada: hora || undefined });
+   msg = 'Serie actualizada'; await cargar(); await abrirVisita({ ...sel });
+  } catch (e) { error = e.message; }
+ }
+ async function cancelarSerie(v) {
+  if (!confirm('¿Cancelar todas las visitas futuras de esta serie? Las realizadas se conservan.')) return;
+  try {
+   await api.editarSerieVisitas(v.serie_id, { estado: 'cancelada' });
+   msg = 'Serie cancelada'; await cargar(); sel = null;
+  } catch (e) { error = e.message; }
+ }
+
  async function actualizar(patch) {
   try { await api.actualizarVisita(sel.id, patch); msg = 'Visita actualizada'; await cargar(); await abrirVisita({ ...sel, ...patch }); }
   catch (e) { error = e.message; }
@@ -142,6 +160,16 @@
  function porFecha(f) { return visitas.filter((v) => v.fecha === f).sort((a, b) => (a.hora_programada || '').localeCompare(b.hora_programada || '')); }
  function nombreV(v) { return `${v.pacientes?.nombre || ''} ${v.pacientes?.apellido || ''}`.trim() || 'Paciente'; }
  function nombreT(v) { return v.perfiles?.nombre || v.perfiles?.email || 'Sin asignar'; }
+ function discKey(d) {
+  const s = (d || '').toLowerCase();
+  if (/fisio|terap|reha/.test(s)) return 'fisioterapia';
+  if (/geront|acompañ|cuidad/.test(s)) return 'gerontologia';
+  if (/enfer|medic/.test(s)) return 'enfermeria';
+  if (/psico/.test(s)) return 'psicologia';
+  if (/nutri/.test(s)) return 'nutricion';
+  if (/social/.test(s)) return 'trabajo_social';
+  return 'medicina';
+ }
  function fmtFechaLarga(f) { return new Date(f + 'T12:00:00').toLocaleDateString('es-EC', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); }
 
  // --- Vistas ---
@@ -271,12 +299,14 @@
   {#if visitasDelDia().length === 0}<p class="muted">Sin visitas programadas para hoy.</p>{/if}
   <div class="dia-lista">
    {#each visitasDelDia() as v, i (v.id)}
-    <button class="vis-card" class:orden={ordenIdx.get(v.id) != null} onclick={() => abrirVisita(v)}>
+    <button class="vis-card disc-{discKey(v.disciplina)}" class:orden={ordenIdx.get(v.id) != null} onclick={() => abrirVisita(v)}>
      {#if ordenIdx.get(v.id) != null}<span class="orden-n">#{ordenIdx.get(v.id) + 1}</span>{/if}
      <span class="hora">{v.hora_programada || '—'}</span>
      <span class="v-info">
       <strong>{nombreV(v)}</strong>
       <span class="muted small">{nombreT(v)}{v.disciplina ? ' · ' + v.disciplina : ''} · {v.duracion_estimada_min || 60} min</span>
+      {#if v.actividad}<span class="act-tag">{v.actividad}</span>{/if}
+      {#if v.modalidad && v.modalidad !== 'domicilio'}<span class="mod-tag">{v.modalidad}</span>{/if}
      </span>
      <span class="estado estado-{v.estado}">{v.estado}</span>
     </button>
@@ -332,6 +362,9 @@
     <button class="mini ghost" onclick={() => sel = null}>Cerrar</button>
    </div>
    <p class="muted">{fmtFechaLarga(sel.fecha)}{sel.hora_programada ? ' · ' + sel.hora_programada : ''} · {sel.duracion_estimada_min || 60} min{sel.disciplina ? ' · ' + sel.disciplina : ''}</p>
+   {#if sel.actividad}<p><strong>Actividad:</strong> {sel.actividad}{sel.objetivo ? ' — ' + sel.objetivo : ''}</p>{/if}
+   {#if sel.modalidad}<p><strong>Modalidad:</strong> {sel.modalidad === 'domicilio' ? 'Domicilio' : sel.modalidad === 'agencia' ? 'Agencia' : 'Virtual'}{sel.serie_id ? ' · serie recurrente' : ''}</p>{/if}
+   {#if sel.indicaciones}<p class="muted small"><strong>Indicaciones:</strong> {sel.indicaciones}</p>{/if}
    <p><strong>Profesional:</strong> {nombreT(sel)}</p>
    {#if sel.pacientes?.direccion}<p><strong>Domicilio:</strong> {sel.pacientes.direccion}{sel.pacientes.ciudad ? ', ' + sel.pacientes.ciudad : ''}</p>{/if}
    <p><strong>Estado:</strong> <span class="estado estado-{sel.estado}">{sel.estado}</span></p>
@@ -346,6 +379,10 @@
      <button class="mini ghost" onclick={() => { const t = prompt('ID del nuevo trabajador (o vacío para desasignar):', sel.trabajador_id || ''); if (t !== null) actualizar({ trabajador_id: t || null }); }}>Reasignar</button>
      {#if sel.estado === 'programada'}<button class="mini warn" onclick={() => { if (confirm('¿Cancelar esta visita?')) actualizar({ estado: 'cancelada' }); }}>Cancelar visita</button>{/if}
      {#if sel.estado !== 'finalizada' && sel.estado !== 'no_show'}<button class="mini warn" onclick={() => { if (confirm('¿Marcar como no realizada?')) actualizar({ estado: 'no_show' }); }}>No show</button>{/if}
+     {#if sel.serie_id}
+      <button class="mini ghost" onclick={() => editarSerie(sel)}>Editar serie</button>
+      <button class="mini warn" onclick={() => cancelarSerie(sel)}>Cancelar serie</button>
+     {/if}
     {/if}
    </div>
 
@@ -430,10 +467,20 @@ h3 { margin-top: 0; font-size: 1.05rem; } h4 { margin: 1rem 0 .5rem; font-size: 
 .mes-num { font-weight: 700; font-size: .75rem; }
 .mes-vis { background: transparent; border: 0; padding: .1rem .2rem; font-size: .68rem; cursor: pointer; text-align: left; color: inherit; font-family: inherit; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .estado { font-size: .68rem; border-radius: 999px; padding: .1rem .5rem; background: oklch(0.93 0.02 85); }
-.estado-programada { background: #cfe2ff; color: #084298; }
-.estado-finalizada, .estado-en_curso { background: #d1e7dd; color: #0f5132; }
-.estado-cancelada { background: #f8d7da; color: #842029; }
-.estado-no_show { background: #fff3cd; color: #664d03; }
+.estado-programada, .estado-confirmada, .estado-pendiente { background: #cfe2ff; color: #084298; }
+.estado-en_curso, .estado-en_atencion, .estado-en_camino { background: #cfe2ff; color: #084298; }
+.estado-finalizada, .estado-completada { background: #d1e7dd; color: #0f5132; }
+.estado-cancelada, .estado-reprogramada { background: #f8d7da; color: #842029; }
+.estado-no_show, .estado-no_realizada { background: #fff3cd; color: #664d03; }
+.act-tag { font-size: .7rem; color: oklch(0.45 0.05 225); font-style: italic; }
+.mod-tag { font-size: .62rem; background: oklch(0.93 0.04 60); color: oklch(0.4 0.06 60); border-radius: 999px; padding: .05rem .45rem; align-self: flex-start; }
+.vis-card.disc-fisioterapia { border-left: 4px solid #0e7490; }
+.vis-card.disc-gerontologia { border-left: 4px solid #15803d; }
+.vis-card.disc-enfermeria { border-left: 4px solid #b45309; }
+.vis-card.disc-psicologia { border-left: 4px solid #7c3aed; }
+.vis-card.disc-nutricion { border-left: 4px solid #be185d; }
+.vis-card.disc-trabajo_social { border-left: 4px solid #0369a1; }
+.vis-card.disc-medicina { border-left: 4px solid #dc2626; }
 button { padding:.5rem .9rem; border: 0; border-radius: 8px; background: oklch(0.42 0.068 218); color: #f2eee2; font-weight: 600; cursor: pointer; font-family: inherit; }
 button.ghost { background: transparent; color: inherit; border: 1px solid oklch(0.55 0.05 222); }
 button.mini { padding:.3rem .7rem; font-size:.78rem; }

@@ -1209,7 +1209,7 @@ app.post('/api/visitas', requireUser, async (req, res) => {
     return res.status(403).json({ error: 'Solo admin/staff/coordinador puede asignar visitas' });
   }
   try {
-    const { paciente_id, trabajador_id, fecha, hora_programada, radio_m, duracion_estimada_min, disciplina } = req.body || {};
+    const { paciente_id, trabajador_id, fecha, hora_programada, radio_m, duracion_estimada_min, disciplina, modalidad, actividad, objetivo, indicaciones, plan_id, intervencion_key, serie_id } = req.body || {};
     if (!paciente_id || !fecha) return res.status(400).json({ error: 'paciente_id y fecha son requeridos' });
     if (!(await trabajadorAsignable(trabajador_id))) {
       return res.status(400).json({ error: 'El trabajador está suspendido o inactivo; actualiza su estado laboral primero' });
@@ -1253,6 +1253,13 @@ app.post('/api/visitas', requireUser, async (req, res) => {
         radio_m: radio_m || 50,
         duracion_estimada_min: dur,
         disciplina: disciplina ? String(disciplina).slice(0, 80) : null,
+        modalidad: ['domicilio', 'agencia', 'virtual'].includes(modalidad) ? modalidad : 'domicilio',
+        actividad: actividad ? String(actividad).slice(0, 300) : null,
+        objetivo: objetivo ? String(objetivo).slice(0, 500) : null,
+        indicaciones: indicaciones ? String(indicaciones).slice(0, 2000) : null,
+        plan_id: plan_id || null,
+        intervencion_key: intervencion_key ? String(intervencion_key).slice(0, 80) : null,
+        serie_id: serie_id || null,
         estado: 'programada', creado_por: req.user.id
       })
       .select()
@@ -1312,7 +1319,7 @@ app.patch('/api/visitas/:id', requireUser, async (req, res) => {
     const gestion = await puedeGestionarVisita(req, v);
     if (!gestion) return res.status(403).json({ error: 'Sin permiso' });
 
-    const { estado, hora_programada, trabajador_id, duracion_estimada_min, trabajador_estado, salida_manual, fecha, disciplina } = req.body || {};
+    const { estado, hora_programada, trabajador_id, duracion_estimada_min, trabajador_estado, salida_manual, fecha, disciplina, modalidad, actividad, objetivo, indicaciones } = req.body || {};
     const update = {};
     // Corrección del directivo: registrar salida olvidada (queda evidencia en eventos)
     if (salida_manual && gestion) {
@@ -1324,7 +1331,9 @@ app.patch('/api/visitas/:id', requireUser, async (req, res) => {
     if (trabajador_estado && TRABAJADOR_ESTADOS.includes(trabajador_estado) && (gestion || esPropia)) {
       if (await checkTrabajadorEstado()) update.trabajador_estado = trabajador_estado;
     }
-    const estadosOk = gestion ? ['programada', 'cancelada', 'finalizada', 'no_show'] : ['programada', 'cancelada', 'finalizada'];
+    const estadosOk = gestion
+      ? ['pendiente', 'programada', 'confirmada', 'en_camino', 'en_atencion', 'en_curso', 'finalizada', 'completada', 'reprogramada', 'cancelada', 'no_show']
+      : ['programada', 'cancelada', 'finalizada', 'completada'];
     if (estado && estadosOk.includes(estado) && (gestion || esPropia)) update.estado = estado;
     if (gestion) {
       if (hora_programada) update.hora_programada = hora_programada;
@@ -1340,6 +1349,10 @@ app.patch('/api/visitas/:id', requireUser, async (req, res) => {
         update.trabajador_id = trabajador_id || null;
       }
       if (duracion_estimada_min) update.duracion_estimada_min = Number(duracion_estimada_min);
+      if (modalidad && ['domicilio', 'agencia', 'virtual'].includes(modalidad)) update.modalidad = modalidad;
+      for (const c of ['actividad', 'objetivo', 'indicaciones']) {
+        if (req.body[c] !== undefined) update[c] = req.body[c] == null ? null : String(req.body[c]).slice(0, 2000);
+      }
     }
     if (!Object.keys(update).length) return res.status(400).json({ error: 'Nada que actualizar' });
     const { data, error } = await supabase.from('visitas').update(update).eq('id', v.id).select().single();
@@ -1355,6 +1368,178 @@ app.patch('/api/visitas/:id', requireUser, async (req, res) => {
   } catch (e) {
     console.error('PATCH visita:', e);
     res.status(500).json({ error: 'Error al actualizar visita' });
+  }
+});
+
+// Genera las fechas de una serie de visitas según la frecuencia programada
+function fechasSerie(inicioStr, prog) {
+  const inicio = new Date(`${inicioStr}T12:00:00`);
+  if (isNaN(inicio)) return [];
+  const hasta = prog.hasta ? new Date(`${prog.hasta}T12:00:00`) : null;
+  const max = 90;
+  const out = [];
+  const tipo = prog.frecuencia || 'unica';
+  const ok = (d) => (!hasta || d <= hasta) && out.length < max;
+  if (tipo === 'unica') { if (ok(inicio)) out.push(inicio.toISOString().slice(0, 10)); return out; }
+  if (tipo === 'diaria') {
+    const d = new Date(inicio);
+    for (let i = 0; i < 400 && ok(d); i++, d.setDate(d.getDate() + 1)) out.push(d.toISOString().slice(0, 10));
+    return out;
+  }
+  if (tipo === 'semanal') {
+    const dias = Array.isArray(prog.dias) && prog.dias.length ? new Set(prog.dias.map(Number)) : null;
+    const d = new Date(inicio);
+    for (let i = 0; i < 400 && ok(d); i++, d.setDate(d.getDate() + 1)) {
+      if (dias ? dias.has(d.getDay()) : d.getDay() === inicio.getDay()) out.push(d.toISOString().slice(0, 10));
+    }
+    return out;
+  }
+  if (tipo === 'quincenal') {
+    const d = new Date(inicio);
+    for (let i = 0; i < 100 && ok(d); i++, d.setDate(d.getDate() + 14)) out.push(d.toISOString().slice(0, 10));
+    return out;
+  }
+  if (tipo === 'mensual') {
+    const d = new Date(inicio);
+    for (let i = 0; i < 60 && ok(d); i++, d.setMonth(d.getMonth() + 1)) out.push(d.toISOString().slice(0, 10));
+  }
+  return out;
+}
+
+// Programa una intervención del Plan de Atención como visita(s) en la agenda
+app.post('/api/visitas/desde-plan', requireUser, async (req, res) => {
+  if (!isAdmin(req) && !['staff', 'coordinador'].includes(req.user?.perfil?.rol)) {
+    return res.status(403).json({ error: 'Solo el equipo o el directivo puede programar intervenciones' });
+  }
+  try {
+    const { paciente_id, plan_id, intervencion_key, intervencion, programacion } = req.body || {};
+    const prog = programacion || {};
+    const inv = intervencion || {};
+    if (!paciente_id || !prog.fecha) return res.status(400).json({ error: 'paciente_id y fecha de inicio son requeridos' });
+    if (!inv.accion) return res.status(400).json({ error: 'La intervención no tiene actividad definida' });
+    if (!(await trabajadorAsignable(prog.trabajador_id || null))) {
+      return res.status(400).json({ error: 'El profesional está suspendido o inactivo' });
+    }
+    const { data: pac } = await supabase.from('pacientes').select('id, nombre, apellido, lat, lng').eq('id', paciente_id).maybeSingle();
+    if (!pac) return res.status(404).json({ error: 'Paciente no encontrado' });
+    const modalidad = ['domicilio', 'agencia', 'virtual'].includes(prog.modalidad) ? prog.modalidad : 'domicilio';
+    if (modalidad === 'domicilio' && (pac.lat == null || pac.lng == null)) {
+      return res.status(400).json({ error: 'El paciente no tiene ubicación georreferenciada para visita a domicilio' });
+    }
+    const a = hhmmAMin(prog.hora_inicio || '');
+    const b = prog.hora_fin ? hhmmAMin(prog.hora_fin) : null;
+    if (a == null) return res.status(400).json({ error: 'Hora de inicio requerida (HH:MM)' });
+    if (b != null && b <= a) return res.status(400).json({ error: 'La hora de finalización debe ser posterior a la de inicio' });
+    const dur = b != null ? b - a : (Number(inv.duracion_min) || prog.duracion_min || 60);
+    const horaFin = b != null ? prog.hora_fin : null;
+
+    const fechas = fechasSerie(prog.fecha, prog);
+    if (!fechas.length) return res.status(400).json({ error: 'No se generaron fechas válidas para la programación' });
+    const serieId = prog.serie_id || crypto.randomUUID();
+
+    // Dedupe: no recrear visitas futuras ya existentes de esta intervención
+    let existentes = new Set();
+    if (plan_id && intervencion_key) {
+      const { data: prev } = await supabase.from('visitas').select('fecha').eq('plan_id', plan_id).eq('intervencion_key', intervencion_key).neq('estado', 'cancelada');
+      existentes = new Set((prev || []).map((x) => x.fecha));
+    }
+
+    const creadas = [];
+    const omitidas = [];
+    for (const fecha of fechas) {
+      if (existentes.has(fecha)) { omitidas.push({ fecha, motivo: 'ya programada' }); continue; }
+      // Conflicto de horario del profesional
+      if (prog.trabajador_id) {
+        const { data: delDia } = await supabase
+          .from('visitas').select('id, hora_programada, duracion_estimada_min')
+          .eq('trabajador_id', prog.trabajador_id).eq('fecha', fecha).neq('estado', 'cancelada');
+        const conflicto = (delDia || []).some((c) => {
+          const ci = hhmmAMin(c.hora_programada);
+          if (ci == null) return false;
+          const cj = ci + (Number(c.duracion_estimada_min) || 60);
+          return a < cj && ci < (a + dur);
+        });
+        if (conflicto) { omitidas.push({ fecha, motivo: 'conflicto de horario' }); continue; }
+      }
+      const { data: v, error } = await supabase.from('visitas').insert({
+        paciente_id, trabajador_id: prog.trabajador_id || null, fecha,
+        hora_programada: prog.hora_inicio || null,
+        duracion_estimada_min: dur,
+        disciplina: inv.disciplina || inv.area || null,
+        modalidad,
+        actividad: String(inv.accion || '').slice(0, 300),
+        objetivo: inv.objetivos?.general ? String(inv.objetivos.general).slice(0, 500) : (inv.objetivo ? String(inv.objetivo).slice(0, 500) : null),
+        indicaciones: [prog.observaciones, inv.observaciones].filter(Boolean).join(' · ').slice(0, 2000) || null,
+        plan_id: plan_id || null,
+        intervencion_key: intervencion_key ? String(intervencion_key).slice(0, 80) : null,
+        serie_id: serieId,
+        estado: 'programada', creado_por: req.user.id
+      }).select().single();
+      if (error) { console.error('desde-plan insert:', error); omitidas.push({ fecha, motivo: 'error al guardar' }); continue; }
+      creadas.push(v);
+      await logEvento(v.id, 'asignada', { por: req.user.email, origen: 'plan_atencion', intervencion: inv.accion });
+    }
+
+    if (!creadas.length) return res.status(409).json({ error: 'No se pudo programar ninguna fecha', omitidas });
+
+    // Marcar la intervención como programada dentro del plan (JSONB)
+    if (plan_id && intervencion_key) {
+      const { data: plan } = await supabase.from('ece_planes').select('id, intervenciones, version').eq('id', plan_id).maybeSingle();
+      if (plan) {
+        const invs = (plan.intervenciones || []).map((i) =>
+          i.key === intervencion_key || i.catalogo_id === intervencion_key
+            ? { ...i, estado: 'programada', programacion: { serie_id: serieId, proxima: creadas[0].fecha, total: creadas.length } }
+            : i);
+        await supabase.from('ece_planes').update({ intervenciones: invs, version: (plan.version || 1) + 1, updated_at: new Date().toISOString() }).eq('id', plan_id);
+      }
+    }
+
+    // Notificaciones: profesional asignado + dirección + familiares
+    const pacNom = `${pac.nombre || ''} ${pac.apellido || ''}`.trim();
+    const msg = `Intervención programada: ${inv.accion} — ${pacNom} el ${creadas[0].fecha}${prog.hora_inicio ? ' ' + prog.hora_inicio : ''} (${creadas.length} sesión/es)`;
+    if (prog.trabajador_id) {
+      await supabase.from('notificaciones').insert({ destinatario_id: prog.trabajador_id, tipo: 'visita', mensaje: msg, datos: { paciente_id, plan_id, serie_id: serieId } }).catch(() => {});
+    }
+    await notifyAdmins('visita', ` Plan → agenda: ${msg}`, creadas[0], { paciente_id, plan_id, serie_id: serieId });
+    await notifyFamiliares(paciente_id, 'visita', `Nueva actividad programada para ${pacNom}: ${inv.accion} el ${creadas[0].fecha}${prog.hora_inicio ? ' a las ' + prog.hora_inicio : ''}`);
+
+    res.status(201).json({ creadas: creadas.length, omitidas, serie_id: serieId, visitas: creadas.map((v) => ({ id: v.id, fecha: v.fecha, hora: v.hora_programada })) });
+  } catch (e) {
+    console.error('POST visitas/desde-plan:', e);
+    res.status(500).json({ error: 'Error al programar la intervención' });
+  }
+});
+
+// Edita o cancela las visitas futuras de una serie (sin tocar historial)
+app.patch('/api/visitas/serie/:serieId', requireUser, async (req, res) => {
+  try {
+    if (!isAdmin(req) && !['staff', 'coordinador'].includes(req.user?.perfil?.rol)) {
+      return res.status(403).json({ error: 'Sin permiso' });
+    }
+    const { fecha, hora_programada, duracion_estimada_min, estado, solo_futuras } = req.body || {};
+    const hoy = new Date().toISOString().slice(0, 10);
+    let q = supabase.from('visitas').select('*').eq('serie_id', req.params.serieId)
+      .in('estado', ['pendiente', 'programada', 'confirmada', 'reprogramada']);
+    if (solo_futuras !== false) q = q.gte('fecha', hoy);
+    const { data: serie, error: e1 } = await q;
+    if (e1) throw e1;
+    if (!(serie || []).length) return res.status(404).json({ error: 'Serie no encontrada o sin visitas pendientes' });
+    const update = {};
+    if (fecha) update.fecha = fecha;
+    if (hora_programada) update.hora_programada = hora_programada;
+    if (duracion_estimada_min) update.duracion_estimada_min = Number(duracion_estimada_min);
+    if (estado === 'cancelada') update.estado = 'cancelada';
+    if (!Object.keys(update).length) return res.status(400).json({ error: 'Nada que actualizar' });
+    const { data: upd, error } = await supabase.from('visitas').update(update).in('id', serie.map((v) => v.id)).select('id');
+    if (error) throw error;
+    for (const v of serie) {
+      if (update.estado === 'cancelada') await logEvento(v.id, 'cancelada', { por: req.user.email, motivo: 'serie del plan de atención' });
+      else await logEvento(v.id, 'reprogramada', { por: req.user.email, serie: true, update });
+    }
+    res.json({ actualizadas: upd?.length || serie.length, serie_id: req.params.serieId });
+  } catch (e) {
+    console.error('PATCH visitas/serie:', e);
+    res.status(500).json({ error: 'Error al actualizar la serie' });
   }
 });
 

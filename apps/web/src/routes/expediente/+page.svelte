@@ -253,7 +253,7 @@
  <section class="card">
   <h3>Plan de atención gerontológica</h3>
   <p class="muted small">Plan individualizado construido desde el catálogo de intervenciones por área. La edición corresponde a gerontología o medicina; el directivo puede consultarlo.</p>
-  <PlanAtencion pacienteId={exp.paciente.id} pacienteNombre={`${exp.paciente.nombre || ''} ${exp.paciente.apellido || ''}`.trim()} planes={planesAtencion} {perfil}
+  <PlanAtencion pacienteId={exp.paciente.id} pacienteNombre={`${exp.paciente.nombre || ''} ${exp.paciente.apellido || ''}`.trim()} paciente={exp.paciente} planes={planesAtencion} {perfil}
    onGuardado={async () => { try { planesAtencion = (await api.ecePlanes(exp.paciente.id)).planes || []; } catch {} }} />
   <details class="seccion" style="margin-top:.8rem">
    <summary class="muted small">Notas del plan (texto libre)</summary>
